@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.ledger.common import Actor, audit
-from app.ledger.models import FiscalYear, Period, PeriodStatus
+from app.ledger.models import FiscalYear, JournalEntry, Period, PeriodStatus
 from app.ledger.schemas import FiscalYearOut, PeriodOut
 
 MONTHS_IN_YEAR = 12
@@ -37,15 +37,34 @@ def to_period_out(period: Period) -> PeriodOut:
     )
 
 
+def closing_entry(session: Session, year_id: int) -> JournalEntry | None:
+    """The entry that closed the year and still stands, if there is one."""
+    reversed_ids = select(JournalEntry.reverses_id).where(JournalEntry.reverses_id.is_not(None))
+    return session.scalar(
+        select(JournalEntry).where(
+            JournalEntry.closes_fiscal_year_id == year_id,
+            JournalEntry.reverses_id.is_(None),
+            JournalEntry.id.not_in(reversed_ids),
+        )
+    )
+
+
 def list_fiscal_years(session: Session) -> list[FiscalYearOut]:
     years = session.scalars(select(FiscalYear).order_by(FiscalYear.start_date.desc())).all()
     periods = session.scalars(select(Period).order_by(Period.start_date)).all()
+    closing = {
+        year.id: entry.id
+        for year in years
+        if year.closed_at is not None and (entry := closing_entry(session, year.id))
+    }
     return [
         FiscalYearOut(
             id=year.id,
             name=year.name,
             start_date=year.start_date,
             end_date=year.end_date,
+            closed=year.closed_at is not None,
+            closing_entry_id=closing.get(year.id),
             periods=[to_period_out(p) for p in periods if p.fiscal_year_id == year.id],
         )
         for year in years
@@ -129,6 +148,12 @@ def change_period_status(session: Session, actor: Actor, period_id: int, action:
     if period is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Period not found")
     allowed_from, target = _TRANSITIONS[action]
+    year = session.get(FiscalYear, period.fiscal_year_id)
+    if action == "reopen" and year is not None and year.closed_at is not None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"{year.name} is closed. Reopen the financial year before reopening its periods.",
+        )
     if period.status not in allowed_from:
         detail = (
             f"{period.name} is locked and cannot be changed"

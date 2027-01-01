@@ -63,7 +63,15 @@ class FiscalYearOut(BaseModel):
     name: str
     start_date: date
     end_date: date
+    closed: bool
+    # The entry that moved the year's profit or loss to retained earnings, if there was one.
+    closing_entry_id: int | None
     periods: list[PeriodOut]
+
+
+class FiscalYearCloseIn(BaseModel):
+    # The equity account that receives the year's profit or loss.
+    retained_earnings_account_id: int
 
 
 class FiscalYearCreateIn(BaseModel):
@@ -128,6 +136,8 @@ class JournalEntrySummaryOut(BaseModel):
     total: MoneyOut
     reverses_id: int | None
     reversed_by_id: int | None
+    # A year-end closing entry, or the entry that undoes one.
+    is_closing: bool
     created_at: datetime
     posted_at: datetime | None
 
@@ -178,3 +188,34 @@ class AccountLedgerOut(BaseModel):
     opening_balance: MoneyOut
     transactions: list[AccountTransactionOut]
     closing_balance: MoneyOut
+
+
+class ReportLineOut(BaseModel):
+    account_id: int
+    code: str
+    name: str
+    # Positive on the normal side of the account's type.
+    amount: MoneyOut
+
+
+class ProfitAndLossOut(BaseModel):
+    date_from: date
+    date_to: date
+    income: list[ReportLineOut]
+    expenses: list[ReportLineOut]
+    total_income: MoneyOut
+    total_expenses: MoneyOut
+    # Income less expenses; negative for a loss.
+    net_profit: MoneyOut
+
+
+class BalanceSheetOut(BaseModel):
+    as_of: date
+    assets: list[ReportLineOut]
+    liabilities: list[ReportLineOut]
+    equity: list[ReportLineOut]
+    # Profit or loss of years that are not closed yet; it is part of equity.
+    unclosed_earnings: MoneyOut
+    total_assets: MoneyOut
+    total_liabilities: MoneyOut
+    total_equity: MoneyOut

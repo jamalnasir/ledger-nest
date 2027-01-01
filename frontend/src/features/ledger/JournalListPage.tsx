@@ -117,6 +117,11 @@ export function JournalListPage() {
                           reversal
                         </Badge>
                       )}
+                      {entry.is_closing && (
+                        <Badge color="blue" variant="light">
+                          year-end
+                        </Badge>
+                      )}
                     </Group>
                   </Table.Td>
                 </Table.Tr>

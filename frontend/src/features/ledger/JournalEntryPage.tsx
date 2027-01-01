@@ -77,6 +77,8 @@ export function JournalEntryPage() {
   const canReverse =
     isAccountant &&
     data.status === 'posted' &&
+    // A year-end closing entry is undone by reopening its financial year.
+    !data.is_closing &&
     data.reverses_id === null &&
     data.reversed_by_id === null
 
@@ -122,6 +124,15 @@ export function JournalEntryPage() {
       </Group>
 
       <FormError error={post.error} />
+      {data.is_closing && (
+        <Alert color="blue" variant="light">
+          This is a year-end closing entry. To undo it, reopen the financial year on the{' '}
+          <Anchor component={Link} to="/ledger/periods">
+            Periods
+          </Anchor>{' '}
+          page.
+        </Alert>
+      )}
       {data.reversed_by_id !== null && (
         <Alert color="orange" variant="light">
           This entry was reversed by{' '}

@@ -12,6 +12,9 @@ import { JournalEntryPage } from '../features/ledger/JournalEntryPage.tsx'
 import { JournalListPage } from '../features/ledger/JournalListPage.tsx'
 import { LedgerLayout } from '../features/ledger/LedgerLayout.tsx'
 import { PeriodsPage } from '../features/ledger/PeriodsPage.tsx'
+import { BalanceSheetPage } from '../features/reports/BalanceSheetPage.tsx'
+import { ProfitAndLossPage } from '../features/reports/ProfitAndLossPage.tsx'
+import { ReportsLayout } from '../features/reports/ReportsLayout.tsx'
 import { TrialBalancePage } from '../features/reports/TrialBalancePage.tsx'
 import { AuditLogPage } from '../features/settings/AuditLogPage.tsx'
 import { MembersPage } from '../features/settings/MembersPage.tsx'
@@ -65,7 +68,15 @@ export const router = createBrowserRouter([
               { path: 'periods', element: <PeriodsPage /> },
             ],
           },
-          { path: 'reports', element: <TrialBalancePage /> },
+          {
+            path: 'reports',
+            element: <ReportsLayout />,
+            children: [
+              { index: true, element: <TrialBalancePage /> },
+              { path: 'profit-and-loss', element: <ProfitAndLossPage /> },
+              { path: 'balance-sheet', element: <BalanceSheetPage /> },
+            ],
+          },
           ...navigation
             .filter((item) => !BUILT.includes(item.path))
             .map((item) => ({

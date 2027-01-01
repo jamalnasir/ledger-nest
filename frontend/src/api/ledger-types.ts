@@ -32,6 +32,9 @@ export interface FiscalYear {
   name: string
   start_date: string
   end_date: string
+  /** Closed: the year's profit or loss has been moved to retained earnings. */
+  closed: boolean
+  closing_entry_id: number | null
   periods: Period[]
 }
 
@@ -59,6 +62,8 @@ export interface JournalEntrySummary {
   total: string
   reverses_id: number | null
   reversed_by_id: number | null
+  /** A year-end closing entry, or the entry that undoes one. */
+  is_closing: boolean
   created_at: string
   posted_at: string | null
 }
@@ -105,4 +110,34 @@ export interface AccountLedger {
   opening_balance: string
   transactions: AccountTransaction[]
   closing_balance: string
+}
+
+export interface ReportLine {
+  account_id: number
+  code: string
+  name: string
+  amount: string
+}
+
+export interface ProfitAndLoss {
+  date_from: string
+  date_to: string
+  income: ReportLine[]
+  expenses: ReportLine[]
+  total_income: string
+  total_expenses: string
+  /** Negative for a loss. */
+  net_profit: string
+}
+
+export interface BalanceSheet {
+  as_of: string
+  assets: ReportLine[]
+  liabilities: ReportLine[]
+  equity: ReportLine[]
+  /** Profit or loss of years not closed yet; part of equity. */
+  unclosed_earnings: string
+  total_assets: string
+  total_liabilities: string
+  total_equity: string
 }

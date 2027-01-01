@@ -6,7 +6,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.audit.service import RequestInfo, RequestInfoDep
 from app.core.db import utcnow
-from app.ledger import accounts, journals, periods, reports
+from app.ledger import accounts, closing, journals, periods, reports
 from app.ledger.common import Actor
 from app.ledger.models import EntryStatus
 from app.ledger.schemas import (
@@ -14,6 +14,8 @@ from app.ledger.schemas import (
     AccountLedgerOut,
     AccountOut,
     AccountUpdateIn,
+    BalanceSheetOut,
+    FiscalYearCloseIn,
     FiscalYearCreateIn,
     FiscalYearOut,
     JournalEntryCreateIn,
@@ -21,6 +23,7 @@ from app.ledger.schemas import (
     JournalEntryOut,
     JournalPageOut,
     PeriodOut,
+    ProfitAndLossOut,
     ReverseIn,
     TrialBalanceOut,
 )
@@ -109,6 +112,28 @@ def create_fiscal_year(
     body: FiscalYearCreateIn, access: AdminAccess, info: RequestInfoDep
 ) -> list[FiscalYearOut]:
     periods.create_fiscal_year(access.session, _actor(access, info), body.start_date, body.name)
+    access.session.commit()
+    return periods.list_fiscal_years(access.session)
+
+
+@router.post("/fiscal-years/{year_id}/close", response_model=list[FiscalYearOut])
+def close_fiscal_year(
+    year_id: int, body: FiscalYearCloseIn, access: AdminAccess, info: RequestInfoDep
+) -> list[FiscalYearOut]:
+    """Moves the year's profit or loss to retained earnings and closes its periods."""
+    closing.close_fiscal_year(
+        access.session, _actor(access, info), year_id, body.retained_earnings_account_id
+    )
+    access.session.commit()
+    return periods.list_fiscal_years(access.session)
+
+
+@router.post("/fiscal-years/{year_id}/reopen", response_model=list[FiscalYearOut])
+def reopen_fiscal_year(
+    year_id: int, access: AdminAccess, info: RequestInfoDep
+) -> list[FiscalYearOut]:
+    """Undoes a year-end closing by reversing its closing entry."""
+    closing.reopen_fiscal_year(access.session, _actor(access, info), year_id)
     access.session.commit()
     return periods.list_fiscal_years(access.session)
 
@@ -269,3 +294,23 @@ def reverse_journal_entry(
 def get_trial_balance(access: TenantAccessDep, as_of: date | None = None) -> TrialBalanceOut:
     """Account balances from all entries posted up to `as_of` (today if left out)."""
     return reports.trial_balance(access.session, as_of or utcnow().date())
+
+
+@router.get("/profit-and-loss", response_model=ProfitAndLossOut)
+def get_profit_and_loss(
+    access: TenantAccessDep, date_from: date | None = None, date_to: date | None = None
+) -> ProfitAndLossOut:
+    """Income, expenses and profit between two dates (this calendar year so far if left out)."""
+    today = utcnow().date()
+    start, end = date_from or date(today.year, 1, 1), date_to or today
+    if start > end:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "The start date is after the end date"
+        )
+    return reports.profit_and_loss(access.session, start, end)
+
+
+@router.get("/balance-sheet", response_model=BalanceSheetOut)
+def get_balance_sheet(access: TenantAccessDep, as_of: date | None = None) -> BalanceSheetOut:
+    """Assets, liabilities and equity on `as_of` (today if left out)."""
+    return reports.balance_sheet(access.session, as_of or utcnow().date())

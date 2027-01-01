@@ -7,10 +7,13 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.ledger.accounts import to_account_out
-from app.ledger.models import Account, EntryStatus, JournalEntry, JournalLine
+from app.ledger.models import Account, AccountType, EntryStatus, JournalEntry, JournalLine
 from app.ledger.schemas import (
     AccountLedgerOut,
     AccountTransactionOut,
+    BalanceSheetOut,
+    ProfitAndLossOut,
+    ReportLineOut,
     TrialBalanceOut,
     TrialBalanceRowOut,
 )
@@ -117,4 +120,90 @@ def account_ledger(
         opening_balance=opening,
         transactions=transactions,
         closing_balance=balance,
+    )
+
+
+def net_by_account(
+    session: Session,
+    *,
+    date_from: date | None = None,
+    date_to: date,
+    include_closing: bool,
+) -> dict[int, Decimal]:
+    """Debits less credits of each account, from posted entries in the date range."""
+    statement = (
+        select(JournalLine.account_id, func.sum(JournalLine.debit), func.sum(JournalLine.credit))
+        .join(JournalEntry, JournalEntry.id == JournalLine.entry_id)
+        .where(JournalEntry.status == EntryStatus.POSTED, JournalEntry.entry_date <= date_to)
+        .group_by(JournalLine.account_id)
+    )
+    if date_from is not None:
+        statement = statement.where(JournalEntry.entry_date >= date_from)
+    if not include_closing:
+        statement = statement.where(JournalEntry.closes_fiscal_year_id.is_(None))
+    return {account_id: debit - credit for account_id, debit, credit in session.execute(statement)}
+
+
+def _lines(
+    accounts: list[Account], net: dict[int, Decimal], type_: AccountType
+) -> tuple[list[ReportLineOut], Decimal]:
+    """The accounts of one type that have a balance, and their total."""
+    sign = 1 if type_.debit_normal else -1
+    lines = [
+        ReportLineOut(
+            account_id=account.id,
+            code=account.code,
+            name=account.name,
+            amount=sign * net[account.id],
+        )
+        for account in accounts
+        if account.type is type_ and net.get(account.id)
+    ]
+    return lines, sum((line.amount for line in lines), ZERO)
+
+
+def profit_and_loss(session: Session, date_from: date, date_to: date) -> ProfitAndLossOut:
+    """Income and expenses between two dates, and the profit or loss they leave.
+
+    Year-end closing entries are left out: they empty these accounts into retained
+    earnings, and would make every closed year show a profit of zero.
+    """
+    accounts = list(session.scalars(select(Account).order_by(Account.code)))
+    net = net_by_account(session, date_from=date_from, date_to=date_to, include_closing=False)
+    income, total_income = _lines(accounts, net, AccountType.INCOME)
+    expenses, total_expenses = _lines(accounts, net, AccountType.EXPENSE)
+    return ProfitAndLossOut(
+        date_from=date_from,
+        date_to=date_to,
+        income=income,
+        expenses=expenses,
+        total_income=total_income,
+        total_expenses=total_expenses,
+        net_profit=total_income - total_expenses,
+    )
+
+
+def balance_sheet(session: Session, as_of: date) -> BalanceSheetOut:
+    """What the organisation owns and owes on a date. Assets equal liabilities plus equity.
+
+    Income and expense accounts are not listed. Whatever they hold (the profit or loss of
+    years not closed yet) is shown as one equity line, `unclosed_earnings`.
+    """
+    accounts = list(session.scalars(select(Account).order_by(Account.code)))
+    net = net_by_account(session, date_to=as_of, include_closing=True)
+    assets, total_assets = _lines(accounts, net, AccountType.ASSET)
+    liabilities, total_liabilities = _lines(accounts, net, AccountType.LIABILITY)
+    equity, total_equity = _lines(accounts, net, AccountType.EQUITY)
+    _, income = _lines(accounts, net, AccountType.INCOME)
+    _, expenses = _lines(accounts, net, AccountType.EXPENSE)
+    unclosed = income - expenses
+    return BalanceSheetOut(
+        as_of=as_of,
+        assets=assets,
+        liabilities=liabilities,
+        equity=equity,
+        unclosed_earnings=unclosed,
+        total_assets=total_assets,
+        total_liabilities=total_liabilities,
+        total_equity=total_equity + unclosed,
     )

@@ -1,4 +1,4 @@
-import { Anchor, Group, Loader, Stack, Table, Text, TextInput, Title } from '@mantine/core'
+import { Anchor, Group, Loader, Stack, Table, Text, TextInput } from '@mantine/core'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link } from 'react-router'
@@ -28,13 +28,10 @@ export function TrialBalancePage() {
   return (
     <Stack>
       <Group justify="space-between" align="flex-end">
-        <div>
-          <Title order={2}>Trial balance</Title>
-          <Text c="dimmed">
-            The balance of every account from posted entries. The two columns always add up to
-            the same amount.
-          </Text>
-        </div>
+        <Text c="dimmed" maw={520}>
+          The balance of every account from posted entries. The two columns always add up to the
+          same amount.
+        </Text>
         <TextInput
           label="As of"
           type="date"

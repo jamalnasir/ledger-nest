@@ -9,8 +9,8 @@ Open-source, multi-tenant double-entry accounting system, built with FastAPI, My
 and run with Docker Compose.
 
 > **Status: early development.** Sign-in, organisations, roles, the audit log and the general
-> ledger work; sales, purchases, banking and financial statements are not built yet. Do not
-> use it for real books.
+> ledger with its financial statements work; sales, purchases and banking are not built yet.
+> Do not use it for real books.
 
 ## What is here today
 
@@ -31,8 +31,11 @@ and run with Docker Compose.
   - posted entries numbered per organisation with no gaps
   - `Idempotency-Key` header, so a retried request does not create a second entry
   - trial balance, and each account's entries with a running balance
+  - profit and loss for any date range, and balance sheet as of any date
+  - year-end closing, which moves the year's profit or loss to retained earnings and can
+    be undone by reopening the year
 - React app: sign-in and sign-up, organisation switcher, journal entries, chart of accounts,
-  periods, trial balance, members and audit log screens
+  periods and year-end closing, reports, members and audit log screens
 - Docker Compose stack: MySQL, Redis, migrations, API, Celery worker, nginx web
 - CI: lint, type checks, tests on MySQL, migration check, Docker builds, secret scan
 
@@ -86,12 +89,12 @@ All organisations share one database. Isolation has three layers:
 
 1. ~~Foundation: sign-in, organisations, roles, audit log~~ (done; email invitations,
    and password reset are still to come)
-2. ~~General ledger: journals, posting and reversal, periods, trial balance~~ (done;
-   year-end closing and multi-currency entries are still to come)
+2. ~~General ledger: journals, posting and reversal, periods, trial balance, profit and
+   loss, balance sheet, year-end closing~~ (done; multi-currency entries are still to come)
 3. Sales and receivables
 4. Purchases and payables
 5. Banking and reconciliation
-6. Financial reports
+6. More reports: cash flow, comparatives, exports
 
 ## Licence
 

@@ -14,7 +14,7 @@ export const navigation: NavigationItem[] = [
   { path: '/sales', label: 'Sales', summary: 'Customers, invoices, credit notes and receipts.' },
   { path: '/purchases', label: 'Purchases', summary: 'Vendors, bills and payments.' },
   { path: '/banking', label: 'Banking', summary: 'Bank accounts and reconciliation.' },
-  { path: '/reports', label: 'Trial balance', summary: 'Account balances from posted entries.' },
+  { path: '/reports', label: 'Reports', summary: 'Trial balance, profit and loss, balance sheet.' },
 ]
 
 export const settingsNavigation: NavigationItem[] = [

@@ -88,6 +88,8 @@ class FiscalYear(IdMixin, TenantScoped, TimestampMixin, Base):
     name: Mapped[str] = mapped_column(String(50))
     start_date: Mapped[date] = mapped_column(Date)
     end_date: Mapped[date] = mapped_column(Date)
+    # Set when the year is closed: its profit or loss has been moved to retained earnings.
+    closed_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
 
 
 class PeriodStatus(enum.StrEnum):
@@ -144,6 +146,11 @@ class JournalEntry(IdMixin, TenantScoped, Base):
             ["journal_entries.tenant_id", "journal_entries.id"],
             ondelete="RESTRICT",
         ),
+        ForeignKeyConstraint(
+            ["tenant_id", "closes_fiscal_year_id"],
+            ["fiscal_years.tenant_id", "fiscal_years.id"],
+            ondelete="RESTRICT",
+        ),
         Index("ix_journal_entries_tenant_id_entry_date", "tenant_id", "entry_date", "id"),
     )
 
@@ -154,6 +161,9 @@ class JournalEntry(IdMixin, TenantScoped, Base):
     reference: Mapped[str | None] = mapped_column(String(100))
     period_id: Mapped[int | None] = mapped_column(BigId)
     reverses_id: Mapped[int | None] = mapped_column(BigId)
+    # Set on a year-end closing entry and on the entry that undoes one. These move profit
+    # to retained earnings, so the profit and loss report leaves them out.
+    closes_fiscal_year_id: Mapped[int | None] = mapped_column(BigId)
     # A client-chosen key: sending the same request twice creates one entry, not two.
     idempotency_key: Mapped[str | None] = mapped_column(String(100))
     idempotency_hash: Mapped[str | None] = mapped_column(String(64))

@@ -145,8 +145,14 @@ def _totals(entry: JournalEntry) -> tuple[Decimal, Decimal]:
     return debit, credit
 
 
-def post_entry(session: Session, actor: Actor, entry: JournalEntry) -> JournalEntry:
-    """Posts a draft: checks it, gives it the next number and makes it permanent."""
+def post_entry(
+    session: Session, actor: Actor, entry: JournalEntry, *, closing: bool = False
+) -> JournalEntry:
+    """Posts a draft: checks it, gives it the next number and makes it permanent.
+
+    `closing` is for year-end closing entries only. They may use inactive accounts, which
+    can still hold a balance, and go into a closed (but never a locked) period.
+    """
     if entry.status is not EntryStatus.DRAFT:
         raise HTTPException(status.HTTP_409_CONFLICT, "This entry is already posted")
 
@@ -162,7 +168,10 @@ def post_entry(session: Session, actor: Actor, entry: JournalEntry) -> JournalEn
         )
 
     account_ids = {line.account_id for line in entry.lines}
-    for account in session.scalars(select(Account).where(Account.id.in_(account_ids))):
+    checked: list[Account] = []
+    if not closing:
+        checked = list(session.scalars(select(Account).where(Account.id.in_(account_ids))))
+    for account in checked:
         label = f"{account.code} {account.name}"
         if not account.is_active:
             raise HTTPException(status.HTTP_409_CONFLICT, f"Account {label} is inactive")
@@ -178,7 +187,8 @@ def post_entry(session: Session, actor: Actor, entry: JournalEntry) -> JournalEn
             status.HTTP_409_CONFLICT,
             f"No financial period covers {entry.entry_date}. Add the financial year first.",
         )
-    if period.status is not PeriodStatus.OPEN:
+    allowed = (PeriodStatus.OPEN, PeriodStatus.CLOSED) if closing else (PeriodStatus.OPEN,)
+    if period.status not in allowed:
         raise HTTPException(
             status.HTTP_409_CONFLICT,
             f"The period {period.name} is {period.status.value}, so nothing can be posted to it",
@@ -219,11 +229,26 @@ def reversed_by(session: Session, entry_ids: list[int]) -> dict[int, int]:
 
 
 def reverse_entry(
-    session: Session, actor: Actor, entry: JournalEntry, on: date, description: str | None
+    session: Session,
+    actor: Actor,
+    entry: JournalEntry,
+    on: date,
+    description: str | None,
+    *,
+    closing: bool = False,
 ) -> JournalEntry:
-    """Posts a new entry that cancels `entry`: the same lines with debit and credit swapped."""
+    """Posts a new entry that cancels `entry`: the same lines with debit and credit swapped.
+
+    A year-end closing entry is reversed only by reopening its financial year, which
+    calls this with `closing=True`.
+    """
     if entry.status is not EntryStatus.POSTED:
         raise HTTPException(status.HTTP_409_CONFLICT, "Only a posted entry can be reversed")
+    if entry.closes_fiscal_year_id is not None and not closing:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "This is a year-end closing entry. Reopen the financial year to undo it.",
+        )
     if entry.reverses_id is not None:
         raise HTTPException(
             status.HTTP_409_CONFLICT,
@@ -237,6 +262,7 @@ def reverse_entry(
         description=description or f"Reversal of entry {entry.number}: {entry.description}"[:500],
         reference=entry.reference,
         reverses_id=entry.id,
+        closes_fiscal_year_id=entry.closes_fiscal_year_id,
         created_by_id=actor.user_id,
         lines=[
             JournalLine(
@@ -251,7 +277,7 @@ def reverse_entry(
     )
     session.add(reversal)
     session.flush()
-    return post_entry(session, actor, reversal)
+    return post_entry(session, actor, reversal, closing=closing)
 
 
 # --- Reading -------------------------------------------------------------------------
@@ -268,6 +294,7 @@ def _summary_fields(entry: JournalEntry, total: Decimal, reversal_id: int | None
         "total": total,
         "reverses_id": entry.reverses_id,
         "reversed_by_id": reversal_id,
+        "is_closing": entry.closes_fiscal_year_id is not None,
         "created_at": entry.created_at,
         "posted_at": entry.posted_at,
     }
