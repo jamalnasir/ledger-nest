@@ -44,6 +44,10 @@ def engine() -> Iterator[Engine]:
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
     yield engine
+    if url.startswith("sqlite"):
+        # Each test gets its own in-memory database, which goes away with the engine.
+        engine.dispose()
+        return
     Base.metadata.drop_all(engine)
     engine.dispose()
 

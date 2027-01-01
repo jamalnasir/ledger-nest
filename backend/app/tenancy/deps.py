@@ -70,3 +70,5 @@ def require_role(minimum: Role) -> Callable[[TenantAccess], TenantAccess]:
 
 
 AdminAccess = Annotated[TenantAccess, Depends(require_role(Role.ADMIN))]
+AccountantAccess = Annotated[TenantAccess, Depends(require_role(Role.ACCOUNTANT))]
+ClerkAccess = Annotated[TenantAccess, Depends(require_role(Role.CLERK))]

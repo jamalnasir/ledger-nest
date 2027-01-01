@@ -6,6 +6,8 @@ from sqlalchemy.orm import Session
 
 from app.audit.service import RequestInfo, record_audit
 from app.auth.models import User
+from app.ledger.common import Actor
+from app.ledger.setup import set_up_ledger
 from app.tenancy.models import Membership, Role, Tenant
 from app.tenancy.schemas import OrganisationOut
 
@@ -34,6 +36,8 @@ def create_organisation(
         entity_id=tenant.id,
         changes={"name": name, "base_currency": base_currency},
     )
+    # Every organisation starts with a chart of accounts and its first financial year.
+    set_up_ledger(session, Actor(tenant_id=tenant.id, user_id=owner.id, info=info))
     return tenant, membership
 
 

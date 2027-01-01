@@ -7,7 +7,11 @@ Run `python -m app.demo` after migrations. It follows the DEMO_MODE setting:
   password never works on an installation that has left demo mode.
 """
 
-from sqlalchemy import select, update
+from datetime import date
+from decimal import Decimal
+
+from fastapi import HTTPException
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.audit.service import record_audit
@@ -15,6 +19,12 @@ from app.auth.models import RefreshToken, User
 from app.auth.security import hash_password
 from app.core.config import get_settings
 from app.core.db import SessionFactory, get_engine, utcnow
+from app.ledger import journals
+from app.ledger.common import Actor
+from app.ledger.models import Account, JournalEntry
+from app.ledger.schemas import JournalEntryIn, JournalLineIn
+from app.ledger.setup import set_up_ledger
+from app.tenancy.context import tenant_context
 from app.tenancy.models import Membership, Role, Tenant
 
 DEMO_ORGANISATION = "Demo Trading Co"
@@ -29,6 +39,41 @@ DEMO_ACCOUNTS: list[tuple[Role, str, str]] = [
     (Role.VIEWER, "viewer@demo.example.com", "Vera Viewer"),
 ]
 DEMO_EMAILS = [email for _, email, _ in DEMO_ACCOUNTS]
+
+# Sample entries: (day of January, description, account debited, account credited, amount).
+DEMO_ENTRIES: list[tuple[int, str, str, str, str]] = [
+    (2, "Owner's investment", "1010", "3000", "50000"),
+    (5, "Office equipment", "1500", "1010", "8400"),
+    (10, "Office rent for January", "6100", "1010", "2500"),
+    (15, "Sales on credit", "1100", "4000", "12750"),
+    (20, "Payment received from customer", "1010", "1100", "7500"),
+    (28, "Salaries for January", "6000", "1010", "6200"),
+]
+
+
+def _add_sample_entries(session: Session, actor: Actor) -> None:
+    """Posts a few entries so the demo reports are not empty. Skipped once any entry exists."""
+    with tenant_context(actor.tenant_id):
+        if session.scalar(select(func.count(JournalEntry.id))):
+            return
+        accounts = {a.code: a.id for a in session.scalars(select(Account))}
+        today = utcnow().date()
+        try:
+            with session.begin_nested():
+                for day, description, debit_code, credit_code, amount in DEMO_ENTRIES:
+                    body = JournalEntryIn(
+                        # Never dated in the future, so the entries show up straight away.
+                        entry_date=min(date(today.year, 1, day), today),
+                        description=description,
+                        lines=[
+                            JournalLineIn(account_id=accounts[debit_code], debit=Decimal(amount)),
+                            JournalLineIn(account_id=accounts[credit_code], credit=Decimal(amount)),
+                        ],
+                    )
+                    journals.post_entry(session, actor, journals.create_draft(session, actor, body))
+        except (HTTPException, KeyError):
+            # The demo chart or periods were changed by hand; leave the ledger as it is.
+            return
 
 
 def sync_demo_data(session: Session) -> str:
@@ -83,6 +128,9 @@ def sync_demo_data(session: Session) -> str:
         else:
             membership.role = role
 
+    actor = Actor(tenant_id=tenant.id)
+    set_up_ledger(session, actor)
+    _add_sample_entries(session, actor)
     session.commit()
     return f"Demo mode is on: {len(DEMO_ACCOUNTS)} demo accounts are ready."
 

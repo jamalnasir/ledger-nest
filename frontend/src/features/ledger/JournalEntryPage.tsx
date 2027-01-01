@@ -1,0 +1,229 @@
+import {
+  Alert,
+  Anchor,
+  Badge,
+  Button,
+  Group,
+  Loader,
+  Modal,
+  Stack,
+  Table,
+  Text,
+  TextInput,
+  Title,
+} from '@mantine/core'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router'
+
+import { apiFetch } from '../../api/client.ts'
+import type { JournalEntry } from '../../api/ledger-types.ts'
+import { roleAtLeast } from '../../api/types.ts'
+import { FormError } from '../../components/FormError.tsx'
+import { formatDate, todayIso } from '../../utils/dates.ts'
+import { fromUnits, toUnits } from '../../utils/decimal.ts'
+import { formatMoney } from '../../utils/money.ts'
+import { useOrganisation } from '../auth/auth-context.ts'
+import { entryLabel, useLedgerKey } from './ledger-api.ts'
+
+export function JournalEntryPage() {
+  const { entryId } = useParams()
+  const organisation = useOrganisation()
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const key = useLedgerKey()
+  const path = `/ledger/journal-entries/${entryId}`
+  const isClerk = roleAtLeast(organisation.role, 'clerk')
+  const isAccountant = roleAtLeast(organisation.role, 'accountant')
+
+  const [dialog, setDialog] = useState<'reverse' | 'delete' | null>(null)
+  const [reversalDate, setReversalDate] = useState(todayIso)
+
+  const entry = useQuery({
+    queryKey: key('entry', entryId),
+    queryFn: () => apiFetch<JournalEntry>(path),
+  })
+  const refresh = () => queryClient.invalidateQueries({ queryKey: key() })
+
+  const post = useMutation({
+    mutationFn: () => apiFetch<JournalEntry>(`${path}/post`, { method: 'POST' }),
+    onSuccess: refresh,
+  })
+  const reverse = useMutation({
+    mutationFn: () =>
+      apiFetch<JournalEntry>(`${path}/reverse`, {
+        method: 'POST',
+        body: { entry_date: reversalDate },
+      }),
+    onSuccess: async (reversal) => {
+      setDialog(null)
+      await refresh()
+      await navigate(`/ledger/entries/${reversal.id}`)
+    },
+  })
+  const remove = useMutation({
+    mutationFn: () => apiFetch(path, { method: 'DELETE' }),
+    onSuccess: async () => {
+      await navigate('/ledger')
+      await refresh()
+    },
+  })
+
+  if (entry.isPending) return <Loader aria-label="Loading entry" />
+  if (entry.error) return <FormError error={entry.error} />
+  const data = entry.data
+  const money = (value: string) =>
+    toUnits(value) === 0n ? '' : formatMoney(value, organisation.base_currency)
+  const canReverse =
+    isAccountant &&
+    data.status === 'posted' &&
+    data.reverses_id === null &&
+    data.reversed_by_id === null
+
+  return (
+    <Stack>
+      <Group justify="space-between" align="flex-start">
+        <div>
+          <Group gap="sm">
+            <Title order={3}>
+              {data.status === 'draft' ? 'Draft entry' : `Entry ${entryLabel(data)}`}
+            </Title>
+            <Badge color={data.status === 'posted' ? 'green' : 'gray'} variant="light">
+              {data.status}
+            </Badge>
+          </Group>
+          <Text>
+            {formatDate(data.entry_date)} · {data.description}
+          </Text>
+          {data.reference && <Text c="dimmed">Reference: {data.reference}</Text>}
+        </div>
+        <Group>
+          {data.status === 'draft' && isClerk && (
+            <>
+              <Button variant="default" component={Link} to={`/ledger/entries/${data.id}/edit`}>
+                Edit
+              </Button>
+              <Button variant="subtle" color="red" onClick={() => setDialog('delete')}>
+                Delete
+              </Button>
+            </>
+          )}
+          {data.status === 'draft' && isAccountant && (
+            <Button loading={post.isPending} onClick={() => post.mutate()}>
+              Post
+            </Button>
+          )}
+          {canReverse && (
+            <Button variant="default" onClick={() => setDialog('reverse')}>
+              Reverse
+            </Button>
+          )}
+        </Group>
+      </Group>
+
+      <FormError error={post.error} />
+      {data.reversed_by_id !== null && (
+        <Alert color="orange" variant="light">
+          This entry was reversed by{' '}
+          <Anchor component={Link} to={`/ledger/entries/${data.reversed_by_id}`}>
+            another entry
+          </Anchor>
+          .
+        </Alert>
+      )}
+      {data.reverses_id !== null && (
+        <Alert color="orange" variant="light">
+          This entry reverses{' '}
+          <Anchor component={Link} to={`/ledger/entries/${data.reverses_id}`}>
+            an earlier entry
+          </Anchor>
+          .
+        </Alert>
+      )}
+
+      <Table.ScrollContainer minWidth={560}>
+        <Table verticalSpacing="sm">
+          <Table.Thead>
+            <Table.Tr>
+              <Table.Th>Account</Table.Th>
+              <Table.Th>Note</Table.Th>
+              <Table.Th ta="right">Debit</Table.Th>
+              <Table.Th ta="right">Credit</Table.Th>
+            </Table.Tr>
+          </Table.Thead>
+          <Table.Tbody>
+            {data.lines.map((line) => (
+              <Table.Tr key={line.id}>
+                <Table.Td>
+                  <Anchor component={Link} to={`/ledger/accounts/${line.account_id}`}>
+                    {line.account_code} {line.account_name}
+                  </Anchor>
+                </Table.Td>
+                <Table.Td>{line.description}</Table.Td>
+                <Table.Td ta="right">{money(line.debit)}</Table.Td>
+                <Table.Td ta="right">{money(line.credit)}</Table.Td>
+              </Table.Tr>
+            ))}
+          </Table.Tbody>
+          <Table.Tfoot>
+            <Table.Tr>
+              <Table.Th colSpan={2}>Total</Table.Th>
+              <Table.Th ta="right">{formatMoney(data.total, organisation.base_currency)}</Table.Th>
+              <Table.Th ta="right">
+                {/* Added up from the lines, so an unbalanced draft is visible as one. */}
+                {formatMoney(
+                  fromUnits(data.lines.reduce((sum, line) => sum + toUnits(line.credit), 0n)),
+                  organisation.base_currency,
+                )}
+              </Table.Th>
+            </Table.Tr>
+          </Table.Tfoot>
+        </Table>
+      </Table.ScrollContainer>
+
+      <Modal opened={dialog === 'reverse'} onClose={() => setDialog(null)} title="Reverse entry">
+        <Stack>
+          <Text>
+            A new entry is posted with the debits and credits swapped. This entry stays in the
+            ledger unchanged.
+          </Text>
+          <TextInput
+            label="Date of the reversal"
+            description="It must fall in an open period."
+            type="date"
+            value={reversalDate}
+            onChange={(event) => setReversalDate(event.currentTarget.value)}
+          />
+          <FormError error={reverse.error} />
+          <Group justify="flex-end">
+            <Button variant="default" onClick={() => setDialog(null)}>
+              Cancel
+            </Button>
+            <Button
+              loading={reverse.isPending}
+              disabled={!reversalDate}
+              onClick={() => reverse.mutate()}
+            >
+              Post reversal
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
+
+      <Modal opened={dialog === 'delete'} onClose={() => setDialog(null)} title="Delete draft">
+        <Stack>
+          <Text>Delete this draft? This cannot be undone.</Text>
+          <FormError error={remove.error} />
+          <Group justify="flex-end">
+            <Button variant="default" onClick={() => setDialog(null)}>
+              Cancel
+            </Button>
+            <Button color="red" loading={remove.isPending} onClick={() => remove.mutate()}>
+              Delete
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
+    </Stack>
+  )
+}

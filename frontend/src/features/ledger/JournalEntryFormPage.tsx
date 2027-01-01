@@ -1,0 +1,300 @@
+import { zodResolver } from '@hookform/resolvers/zod'
+import {
+  Alert,
+  Button,
+  CloseButton,
+  Group,
+  Loader,
+  NativeSelect,
+  Stack,
+  Table,
+  Text,
+  TextInput,
+  Title,
+} from '@mantine/core'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
+import { useFieldArray, useForm, useWatch } from 'react-hook-form'
+import { Link, useNavigate, useParams } from 'react-router'
+import { z } from 'zod'
+
+import { apiFetch } from '../../api/client.ts'
+import type { JournalEntry, LedgerAccount } from '../../api/ledger-types.ts'
+import { roleAtLeast } from '../../api/types.ts'
+import { FormError } from '../../components/FormError.tsx'
+import { todayIso } from '../../utils/dates.ts'
+import { fromUnits, isAmount, toUnits } from '../../utils/decimal.ts'
+import { formatMoney } from '../../utils/money.ts'
+import { useOrganisation } from '../auth/auth-context.ts'
+import { postableAccounts, useAccounts, useLedgerKey } from './ledger-api.ts'
+
+const amount = z
+  .string()
+  .trim()
+  .refine((value) => value === '' || isAmount(value), 'Use an amount like 1250.00')
+
+const lineSchema = z
+  .object({
+    account_id: z.string().min(1, 'Choose an account'),
+    description: z.string().trim().max(255),
+    debit: amount,
+    credit: amount,
+  })
+  .refine((line) => toUnits(line.debit) > 0n !== toUnits(line.credit) > 0n, {
+    message: 'Enter a debit or a credit',
+    path: ['debit'],
+  })
+
+const schema = z.object({
+  entry_date: z.string().min(1, 'Choose a date'),
+  description: z.string().trim().min(1, 'Describe the entry').max(500),
+  reference: z.string().trim().max(100),
+  lines: z.array(lineSchema).min(1),
+})
+
+type FormValues = z.infer<typeof schema>
+
+const BLANK_LINE = { account_id: '', description: '', debit: '', credit: '' }
+
+function valuesFrom(entry: JournalEntry | undefined): FormValues {
+  if (!entry) {
+    return { entry_date: todayIso(), description: '', reference: '', lines: [BLANK_LINE, BLANK_LINE] }
+  }
+  const shown = (value: string) => (toUnits(value) === 0n ? '' : fromUnits(toUnits(value)))
+  return {
+    entry_date: entry.entry_date,
+    description: entry.description,
+    reference: entry.reference ?? '',
+    lines: entry.lines.map((line) => ({
+      account_id: String(line.account_id),
+      description: line.description ?? '',
+      debit: shown(line.debit),
+      credit: shown(line.credit),
+    })),
+  }
+}
+
+/** Creates a journal entry, or edits a draft when the address has an entry id. */
+export function JournalEntryFormPage() {
+  const { entryId } = useParams()
+  const key = useLedgerKey()
+  const accounts = useAccounts()
+  const entry = useQuery({
+    queryKey: key('entry', entryId),
+    queryFn: () => apiFetch<JournalEntry>(`/ledger/journal-entries/${entryId}`),
+    enabled: entryId !== undefined,
+  })
+
+  if (accounts.isPending || (entryId !== undefined && entry.isPending)) {
+    return <Loader aria-label="Loading" />
+  }
+  if (accounts.error || entry.error) return <FormError error={accounts.error ?? entry.error} />
+  if (entry.data && entry.data.status !== 'draft') {
+    return (
+      <Alert color="yellow" variant="light">
+        This entry is posted and cannot be changed.{' '}
+        <Link to={`/ledger/entries/${entry.data.id}`}>Open it</Link> to post a reversal instead.
+      </Alert>
+    )
+  }
+  // The key gives an edited draft a fresh form if the address changes to another entry.
+  return <EntryForm key={entryId ?? 'new'} accounts={accounts.data ?? []} entry={entry.data} />
+}
+
+function EntryForm({ accounts, entry }: { accounts: LedgerAccount[]; entry?: JournalEntry }) {
+  const organisation = useOrganisation()
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const key = useLedgerKey()
+  const canPost = roleAtLeast(organisation.role, 'accountant')
+  // One key for the life of this form: pressing Save twice, or a retry after a dropped
+  // connection, creates one entry and not two.
+  const [idempotencyKey] = useState(() => crypto.randomUUID())
+
+  const form = useForm<FormValues>({ resolver: zodResolver(schema), defaultValues: valuesFrom(entry) })
+  const lines = useFieldArray({ control: form.control, name: 'lines' })
+  const watched = useWatch({ control: form.control, name: 'lines' })
+  const debit = watched.reduce((sum, line) => sum + toUnits(line.debit ?? ''), 0n)
+  const credit = watched.reduce((sum, line) => sum + toUnits(line.credit ?? ''), 0n)
+  const balanced = debit === credit && debit > 0n
+
+  const options = [
+    { value: '', label: 'Choose an account' },
+    ...postableAccounts(accounts).map((account) => ({
+      value: String(account.id),
+      label: `${account.code} ${account.name}`,
+    })),
+  ]
+
+  const save = useMutation({
+    mutationFn: async ({ values, post }: { values: FormValues; post: boolean }) => {
+      const body = {
+        entry_date: values.entry_date,
+        description: values.description,
+        reference: values.reference || null,
+        lines: values.lines.map((line) => ({
+          account_id: Number(line.account_id),
+          description: line.description || null,
+          debit: line.debit || '0',
+          credit: line.credit || '0',
+        })),
+      }
+      if (!entry) {
+        return apiFetch<JournalEntry>('/ledger/journal-entries', {
+          method: 'POST',
+          body: { ...body, post },
+          headers: { 'Idempotency-Key': idempotencyKey },
+        })
+      }
+      const path = `/ledger/journal-entries/${entry.id}`
+      const saved = await apiFetch<JournalEntry>(path, { method: 'PUT', body })
+      return post ? apiFetch<JournalEntry>(`${path}/post`, { method: 'POST' }) : saved
+    },
+    onSuccess: async (saved) => {
+      await queryClient.invalidateQueries({ queryKey: key() })
+      await navigate(`/ledger/entries/${saved.id}`)
+    },
+  })
+  const submit = (post: boolean) => form.handleSubmit((values) => save.mutate({ values, post }))
+  const errors = form.formState.errors
+
+  return (
+    <form onSubmit={submit(false)} noValidate>
+      <Stack>
+        <Title order={3}>{entry ? 'Edit draft entry' : 'New journal entry'}</Title>
+        <FormError error={save.error} />
+        <Group align="flex-start">
+          <TextInput
+            label="Date"
+            type="date"
+            error={errors.entry_date?.message}
+            {...form.register('entry_date')}
+          />
+          <TextInput
+            label="Description"
+            style={{ flex: 1 }}
+            miw={240}
+            error={errors.description?.message}
+            {...form.register('description')}
+          />
+          <TextInput
+            label="Reference"
+            description="Optional"
+            error={errors.reference?.message}
+            {...form.register('reference')}
+          />
+        </Group>
+
+        <Table.ScrollContainer minWidth={720}>
+          <Table verticalSpacing="xs">
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th>Account</Table.Th>
+                <Table.Th>Note</Table.Th>
+                <Table.Th w={140}>Debit</Table.Th>
+                <Table.Th w={140}>Credit</Table.Th>
+                <Table.Th w={40} />
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody>
+              {lines.fields.map((field, index) => (
+                <Table.Tr key={field.id} style={{ verticalAlign: 'top' }}>
+                  <Table.Td>
+                    <NativeSelect
+                      aria-label={`Account, line ${index + 1}`}
+                      data={options}
+                      error={errors.lines?.[index]?.account_id?.message}
+                      {...form.register(`lines.${index}.account_id`)}
+                    />
+                  </Table.Td>
+                  <Table.Td>
+                    <TextInput
+                      aria-label={`Note, line ${index + 1}`}
+                      error={errors.lines?.[index]?.description?.message}
+                      {...form.register(`lines.${index}.description`)}
+                    />
+                  </Table.Td>
+                  <Table.Td>
+                    <TextInput
+                      aria-label={`Debit, line ${index + 1}`}
+                      inputMode="decimal"
+                      ta="right"
+                      error={errors.lines?.[index]?.debit?.message}
+                      {...form.register(`lines.${index}.debit`)}
+                    />
+                  </Table.Td>
+                  <Table.Td>
+                    <TextInput
+                      aria-label={`Credit, line ${index + 1}`}
+                      inputMode="decimal"
+                      ta="right"
+                      error={errors.lines?.[index]?.credit?.message}
+                      {...form.register(`lines.${index}.credit`)}
+                    />
+                  </Table.Td>
+                  <Table.Td>
+                    <CloseButton
+                      aria-label={`Remove line ${index + 1}`}
+                      disabled={lines.fields.length <= 2}
+                      onClick={() => lines.remove(index)}
+                    />
+                  </Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+            <Table.Tfoot>
+              <Table.Tr>
+                <Table.Td colSpan={2}>
+                  <Button variant="subtle" onClick={() => lines.append(BLANK_LINE)}>
+                    Add line
+                  </Button>
+                </Table.Td>
+                <Table.Td ta="right" fw={600}>
+                  {formatMoney(fromUnits(debit), organisation.base_currency)}
+                </Table.Td>
+                <Table.Td ta="right" fw={600}>
+                  {formatMoney(fromUnits(credit), organisation.base_currency)}
+                </Table.Td>
+                <Table.Td />
+              </Table.Tr>
+            </Table.Tfoot>
+          </Table>
+        </Table.ScrollContainer>
+
+        <Text c={balanced ? 'green' : 'dimmed'} role="status">
+          {balanced
+            ? 'Debits and credits are equal.'
+            : debit === credit
+              ? 'Enter the amounts. Debits and credits must be equal before the entry can be posted.'
+              : `Out of balance by ${formatMoney(
+                  fromUnits(debit > credit ? debit - credit : credit - debit),
+                  organisation.base_currency,
+                )}.`}
+        </Text>
+
+        <Group>
+          <Button type="submit" variant={canPost ? 'default' : 'filled'} loading={save.isPending}>
+            Save draft
+          </Button>
+          {canPost && (
+            <Button onClick={submit(true)} disabled={!balanced} loading={save.isPending}>
+              Post
+            </Button>
+          )}
+          <Button
+            variant="subtle"
+            component={Link}
+            to={entry ? `/ledger/entries/${entry.id}` : '/ledger'}
+          >
+            Cancel
+          </Button>
+        </Group>
+        {!canPost && (
+          <Text c="dimmed" size="sm">
+            Your role can save drafts. An accountant posts them.
+          </Text>
+        )}
+      </Stack>
+    </form>
+  )
+}

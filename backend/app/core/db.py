@@ -41,6 +41,15 @@ def utcnow() -> datetime:
     return datetime.now(UTC)
 
 
+def utcnow_seconds() -> datetime:
+    """Now, to the whole second: what a MySQL DATETIME column keeps.
+
+    Use it for timestamps that are returned to the client straight after being set, so the
+    value in the response is the value a later read gives.
+    """
+    return utcnow().replace(microsecond=0)
+
+
 class UtcDateTime(TypeDecorator[datetime]):
     """A timestamp that is always timezone-aware UTC in Python.
 

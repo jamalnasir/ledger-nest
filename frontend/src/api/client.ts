@@ -82,14 +82,16 @@ interface ApiOptions {
   body?: unknown
   /** Set to false for the sign-in endpoints, which need no access token. */
   auth?: boolean
+  /** Extra request headers, such as Idempotency-Key. */
+  headers?: Record<string, string>
 }
 
 /** Calls the LedgerNest API under /api and returns the parsed JSON body. */
 export async function apiFetch<T>(path: string, options: ApiOptions = {}): Promise<T> {
-  const { method = 'GET', body, auth = true } = options
+  const { method = 'GET', body, auth = true, headers: extraHeaders } = options
 
   const send = () => {
-    const headers: Record<string, string> = { Accept: 'application/json' }
+    const headers: Record<string, string> = { Accept: 'application/json', ...extraHeaders }
     if (body !== undefined) headers['Content-Type'] = 'application/json'
     if (auth && accessToken) headers.Authorization = `Bearer ${accessToken}`
     if (auth && activeOrganisationId !== null) {

@@ -1,0 +1,333 @@
+"""Journal entries: drafts, posting and reversal."""
+
+import hashlib
+from datetime import date
+from decimal import Decimal
+
+from fastapi import HTTPException, status
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.core.db import utcnow_seconds
+from app.ledger.accounts import has_children
+from app.ledger.common import Actor, audit
+from app.ledger.models import (
+    Account,
+    DocumentSequence,
+    EntryStatus,
+    JournalEntry,
+    JournalLine,
+    PeriodStatus,
+)
+from app.ledger.periods import find_period
+from app.ledger.schemas import (
+    JournalEntryCreateIn,
+    JournalEntryIn,
+    JournalEntryOut,
+    JournalEntrySummaryOut,
+    JournalLineIn,
+    JournalLineOut,
+)
+
+JOURNAL_SEQUENCE = "journal_entry"
+
+
+def next_number(session: Session, name: str) -> int:
+    """Takes the next number of a sequence, keeping its row locked until the transaction ends."""
+    locked = select(DocumentSequence).where(DocumentSequence.name == name).with_for_update()
+    sequence = session.scalar(locked)
+    if sequence is None:
+        try:
+            with session.begin_nested():
+                session.add(DocumentSequence(name=name, next_number=1))
+        except IntegrityError:
+            pass  # another request created the row at the same moment
+        sequence = session.scalars(locked).one()
+    number = sequence.next_number
+    sequence.next_number = number + 1
+    return number
+
+
+def request_hash(body: JournalEntryCreateIn) -> str:
+    return hashlib.sha256(body.model_dump_json().encode()).hexdigest()
+
+
+def get_entry(session: Session, entry_id: int, *, lock: bool = False) -> JournalEntry:
+    statement = select(JournalEntry).where(JournalEntry.id == entry_id)
+    if lock:
+        statement = statement.with_for_update()
+    entry = session.scalar(statement)
+    if entry is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Journal entry not found")
+    return entry
+
+
+def find_by_idempotency_key(session: Session, key: str) -> JournalEntry | None:
+    return session.scalar(select(JournalEntry).where(JournalEntry.idempotency_key == key))
+
+
+def _check_accounts_exist(session: Session, lines: list[JournalLineIn]) -> None:
+    wanted = {line.account_id for line in lines}
+    found = set(session.scalars(select(Account.id).where(Account.id.in_(wanted))))
+    if wanted - found:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "One of the lines uses an unknown account"
+        )
+
+
+def _build_lines(lines: list[JournalLineIn]) -> list[JournalLine]:
+    return [
+        JournalLine(
+            line_no=number,
+            account_id=line.account_id,
+            description=line.description or None,
+            debit=line.debit,
+            credit=line.credit,
+        )
+        for number, line in enumerate(lines, start=1)
+    ]
+
+
+def create_draft(
+    session: Session,
+    actor: Actor,
+    body: JournalEntryIn,
+    *,
+    idempotency_key: str | None = None,
+    idempotency_hash: str | None = None,
+) -> JournalEntry:
+    _check_accounts_exist(session, body.lines)
+    entry = JournalEntry(
+        entry_date=body.entry_date,
+        description=body.description,
+        reference=body.reference or None,
+        created_by_id=actor.user_id,
+        idempotency_key=idempotency_key,
+        idempotency_hash=idempotency_hash,
+        lines=_build_lines(body.lines),
+    )
+    session.add(entry)
+    session.flush()
+    return entry
+
+
+def _require_draft(entry: JournalEntry) -> None:
+    if entry.status is not EntryStatus.DRAFT:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "A posted entry cannot be changed or deleted. Post a reversal instead.",
+        )
+
+
+def update_draft(session: Session, entry: JournalEntry, body: JournalEntryIn) -> JournalEntry:
+    _require_draft(entry)
+    _check_accounts_exist(session, body.lines)
+    entry.entry_date = body.entry_date
+    entry.description = body.description
+    entry.reference = body.reference or None
+    # Remove the old lines first, so the new ones can reuse their line numbers.
+    entry.lines.clear()
+    session.flush()
+    entry.lines.extend(_build_lines(body.lines))
+    session.flush()
+    return entry
+
+
+def delete_draft(session: Session, entry: JournalEntry) -> None:
+    _require_draft(entry)
+    session.delete(entry)
+
+
+def _totals(entry: JournalEntry) -> tuple[Decimal, Decimal]:
+    debit = sum((line.debit for line in entry.lines), Decimal(0))
+    credit = sum((line.credit for line in entry.lines), Decimal(0))
+    return debit, credit
+
+
+def post_entry(session: Session, actor: Actor, entry: JournalEntry) -> JournalEntry:
+    """Posts a draft: checks it, gives it the next number and makes it permanent."""
+    if entry.status is not EntryStatus.DRAFT:
+        raise HTTPException(status.HTTP_409_CONFLICT, "This entry is already posted")
+
+    if len(entry.lines) < 2:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "An entry needs at least two lines"
+        )
+    debit, credit = _totals(entry)
+    if debit != credit:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"The entry does not balance: debits are {debit:.2f} and credits are {credit:.2f}",
+        )
+
+    account_ids = {line.account_id for line in entry.lines}
+    for account in session.scalars(select(Account).where(Account.id.in_(account_ids))):
+        label = f"{account.code} {account.name}"
+        if not account.is_active:
+            raise HTTPException(status.HTTP_409_CONFLICT, f"Account {label} is inactive")
+        if has_children(session, account.id):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                f"Account {label} has accounts under it. Post to one of those instead.",
+            )
+
+    period = find_period(session, entry.entry_date, lock=True)
+    if period is None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"No financial period covers {entry.entry_date}. Add the financial year first.",
+        )
+    if period.status is not PeriodStatus.OPEN:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"The period {period.name} is {period.status.value}, so nothing can be posted to it",
+        )
+
+    entry.number = next_number(session, JOURNAL_SEQUENCE)
+    entry.status = EntryStatus.POSTED
+    entry.period_id = period.id
+    entry.posted_by_id = actor.user_id
+    entry.posted_at = utcnow_seconds()
+    session.flush()
+    audit(
+        session,
+        actor,
+        "journal_entry.posted",
+        "journal_entry",
+        entry.id,
+        {
+            "number": entry.number,
+            "entry_date": str(entry.entry_date),
+            "total": f"{debit:.4f}",
+            **({"reverses_id": entry.reverses_id} if entry.reverses_id else {}),
+        },
+    )
+    return entry
+
+
+def reversed_by(session: Session, entry_ids: list[int]) -> dict[int, int]:
+    """Maps each reversed entry to the entry that reverses it."""
+    if not entry_ids:
+        return {}
+    rows = session.execute(
+        select(JournalEntry.reverses_id, JournalEntry.id).where(
+            JournalEntry.reverses_id.in_(entry_ids)
+        )
+    )
+    return {original: reversal for original, reversal in rows if original is not None}
+
+
+def reverse_entry(
+    session: Session, actor: Actor, entry: JournalEntry, on: date, description: str | None
+) -> JournalEntry:
+    """Posts a new entry that cancels `entry`: the same lines with debit and credit swapped."""
+    if entry.status is not EntryStatus.POSTED:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Only a posted entry can be reversed")
+    if entry.reverses_id is not None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "This entry is itself a reversal. Post a new entry instead of reversing it.",
+        )
+    if reversed_by(session, [entry.id]):
+        raise HTTPException(status.HTTP_409_CONFLICT, "This entry has already been reversed")
+
+    reversal = JournalEntry(
+        entry_date=on,
+        description=description or f"Reversal of entry {entry.number}: {entry.description}"[:500],
+        reference=entry.reference,
+        reverses_id=entry.id,
+        created_by_id=actor.user_id,
+        lines=[
+            JournalLine(
+                line_no=line.line_no,
+                account_id=line.account_id,
+                description=line.description,
+                debit=line.credit,
+                credit=line.debit,
+            )
+            for line in entry.lines
+        ],
+    )
+    session.add(reversal)
+    session.flush()
+    return post_entry(session, actor, reversal)
+
+
+# --- Reading -------------------------------------------------------------------------
+
+
+def _summary_fields(entry: JournalEntry, total: Decimal, reversal_id: int | None) -> dict:  # type: ignore[type-arg]
+    return {
+        "id": entry.id,
+        "number": entry.number,
+        "status": entry.status,
+        "entry_date": entry.entry_date,
+        "description": entry.description,
+        "reference": entry.reference,
+        "total": total,
+        "reverses_id": entry.reverses_id,
+        "reversed_by_id": reversal_id,
+        "created_at": entry.created_at,
+        "posted_at": entry.posted_at,
+    }
+
+
+def to_entry_out(session: Session, entry: JournalEntry) -> JournalEntryOut:
+    accounts = {
+        account.id: account
+        for account in session.scalars(
+            select(Account).where(Account.id.in_({line.account_id for line in entry.lines}))
+        )
+    }
+    debit, _ = _totals(entry)
+    return JournalEntryOut(
+        **_summary_fields(entry, debit, reversed_by(session, [entry.id]).get(entry.id)),
+        lines=[
+            JournalLineOut(
+                id=line.id,
+                line_no=line.line_no,
+                account_id=line.account_id,
+                account_code=accounts[line.account_id].code,
+                account_name=accounts[line.account_id].name,
+                description=line.description,
+                debit=line.debit,
+                credit=line.credit,
+            )
+            for line in entry.lines
+        ],
+    )
+
+
+def list_entries(
+    session: Session, *, entry_status: EntryStatus | None, limit: int, offset: int
+) -> tuple[list[JournalEntrySummaryOut], int]:
+    """Entries newest first, with the number of entries that match in total."""
+    filters = [] if entry_status is None else [JournalEntry.status == entry_status]
+    total = session.scalar(select(func.count(JournalEntry.id)).where(*filters)) or 0
+    entries = session.scalars(
+        select(JournalEntry)
+        .where(*filters)
+        .order_by(JournalEntry.entry_date.desc(), JournalEntry.id.desc())
+        .limit(limit)
+        .offset(offset)
+    ).all()
+    ids = [entry.id for entry in entries]
+    totals: dict[int, Decimal] = {}
+    if ids:
+        totals = {
+            entry_id: amount
+            for entry_id, amount in session.execute(
+                select(JournalLine.entry_id, func.sum(JournalLine.debit))
+                .where(JournalLine.entry_id.in_(ids))
+                .group_by(JournalLine.entry_id)
+            )
+        }
+    reversals = reversed_by(session, ids)
+    items = [
+        JournalEntrySummaryOut(
+            **_summary_fields(entry, totals.get(entry.id, Decimal(0)), reversals.get(entry.id))
+        )
+        for entry in entries
+    ]
+    return items, total

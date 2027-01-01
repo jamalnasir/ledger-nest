@@ -1,0 +1,180 @@
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Annotated, Self
+
+from pydantic import BaseModel, Field, PlainSerializer, StringConstraints, model_validator
+
+from app.ledger.models import AccountType, EntryStatus, PeriodStatus
+
+# Amounts are DECIMAL(19, 4) and travel as strings in JSON, so they are never rounded
+# through a binary float.
+Amount = Annotated[Decimal, Field(ge=0, max_digits=19, decimal_places=4)]
+# Amounts going out always carry four decimal places, whatever the database returned.
+MoneyOut = Annotated[Decimal, PlainSerializer(lambda value: f"{value:.4f}", return_type=str)]
+
+AccountCode = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=20, pattern=r"^[\w.\-]+$"),
+]
+Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+Text500 = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+OptionalText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=255)]
+
+
+# --- Accounts ------------------------------------------------------------------------
+
+
+class AccountOut(BaseModel):
+    id: int
+    code: str
+    name: str
+    type: AccountType
+    parent_id: int | None
+    is_active: bool
+
+
+class AccountCreateIn(BaseModel):
+    code: AccountCode
+    name: Name
+    type: AccountType
+    parent_id: int | None = None
+
+
+class AccountUpdateIn(BaseModel):
+    code: AccountCode
+    name: Name
+    parent_id: int | None = None
+    is_active: bool = True
+
+
+# --- Financial years and periods -----------------------------------------------------
+
+
+class PeriodOut(BaseModel):
+    id: int
+    name: str
+    start_date: date
+    end_date: date
+    status: PeriodStatus
+
+
+class FiscalYearOut(BaseModel):
+    id: int
+    name: str
+    start_date: date
+    end_date: date
+    periods: list[PeriodOut]
+
+
+class FiscalYearCreateIn(BaseModel):
+    start_date: date
+    name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=50)] | None = None
+
+
+# --- Journal entries -----------------------------------------------------------------
+
+
+class JournalLineIn(BaseModel):
+    account_id: int
+    description: OptionalText | None = None
+    debit: Amount = Decimal(0)
+    credit: Amount = Decimal(0)
+
+    @model_validator(mode="after")
+    def _one_sided(self) -> Self:
+        if (self.debit > 0) == (self.credit > 0):
+            raise ValueError("Each line needs either a debit or a credit, not both")
+        return self
+
+
+class JournalEntryIn(BaseModel):
+    entry_date: date
+    description: Text500
+    reference: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)] | None = (
+        None
+    )
+    lines: list[JournalLineIn] = Field(min_length=1, max_length=500)
+
+
+class JournalEntryCreateIn(JournalEntryIn):
+    # Post the entry straight away, in the same transaction that creates it.
+    post: bool = False
+
+
+class ReverseIn(BaseModel):
+    # The date of the reversal; it must fall in an open period.
+    entry_date: date
+    description: Text500 | None = None
+
+
+class JournalLineOut(BaseModel):
+    id: int
+    line_no: int
+    account_id: int
+    account_code: str
+    account_name: str
+    description: str | None
+    debit: MoneyOut
+    credit: MoneyOut
+
+
+class JournalEntrySummaryOut(BaseModel):
+    id: int
+    number: int | None
+    status: EntryStatus
+    entry_date: date
+    description: str
+    reference: str | None
+    total: MoneyOut
+    reverses_id: int | None
+    reversed_by_id: int | None
+    created_at: datetime
+    posted_at: datetime | None
+
+
+class JournalEntryOut(JournalEntrySummaryOut):
+    lines: list[JournalLineOut]
+
+
+class JournalPageOut(BaseModel):
+    items: list[JournalEntrySummaryOut]
+    total: int
+
+
+# --- Reports -------------------------------------------------------------------------
+
+
+class TrialBalanceRowOut(BaseModel):
+    account_id: int
+    code: str
+    name: str
+    type: AccountType
+    debit: MoneyOut
+    credit: MoneyOut
+
+
+class TrialBalanceOut(BaseModel):
+    as_of: date
+    rows: list[TrialBalanceRowOut]
+    total_debit: MoneyOut
+    total_credit: MoneyOut
+
+
+class AccountTransactionOut(BaseModel):
+    entry_id: int
+    number: int
+    entry_date: date
+    description: str
+    debit: MoneyOut
+    credit: MoneyOut
+    # Running balance, positive on the account's normal side.
+    balance: MoneyOut
+
+
+class AccountLedgerOut(BaseModel):
+    account: AccountOut
+    date_from: date | None
+    date_to: date | None
+    opening_balance: MoneyOut
+    transactions: list[AccountTransactionOut]
+    closing_balance: MoneyOut
