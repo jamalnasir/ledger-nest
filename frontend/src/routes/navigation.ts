@@ -6,15 +6,59 @@ export interface NavigationItem {
   summary: string
   /** The least powerful role that may open the page. Omitted: every member. */
   minimumRole?: Role
+  /** Pages inside this one, shown under it in the menu while it is open. */
+  children?: { path: string; label: string }[]
 }
 
 export const navigation: NavigationItem[] = [
   { path: '/', label: 'Dashboard', summary: 'Cash, what is owed, profit, and what needs attention.' },
-  { path: '/ledger', label: 'General ledger', summary: 'Chart of accounts, journals and periods.' },
-  { path: '/sales', label: 'Sales', summary: 'Customers, invoices and payments received.' },
-  { path: '/purchases', label: 'Purchases', summary: 'Vendors, bills and payments made.' },
+  {
+    path: '/ledger',
+    label: 'General ledger',
+    summary: 'Chart of accounts, journals and periods.',
+    children: [
+      { path: '/ledger', label: 'Journal entries' },
+      { path: '/ledger/accounts', label: 'Chart of accounts' },
+      { path: '/ledger/periods', label: 'Periods' },
+    ],
+  },
+  {
+    path: '/sales',
+    label: 'Sales',
+    summary: 'Customers, invoices and payments received.',
+    children: [
+      { path: '/sales', label: 'Invoices' },
+      { path: '/sales/customers', label: 'Customers' },
+      { path: '/sales/payments', label: 'Payments received' },
+      { path: '/sales/settings', label: 'Tax rates and settings' },
+    ],
+  },
+  {
+    path: '/purchases',
+    label: 'Purchases',
+    summary: 'Vendors, bills and payments made.',
+    children: [
+      { path: '/purchases', label: 'Bills' },
+      { path: '/purchases/orders', label: 'Purchase orders' },
+      { path: '/purchases/vendors', label: 'Vendors' },
+      { path: '/purchases/payments', label: 'Payments made' },
+      { path: '/purchases/settings', label: 'Settings' },
+    ],
+  },
   { path: '/banking', label: 'Banking', summary: 'Bank accounts, statements and reconciliation.' },
-  { path: '/reports', label: 'Reports', summary: 'Trial balance, profit and loss, balance sheet, aged receivables and payables.' },
+  {
+    path: '/reports',
+    label: 'Reports',
+    summary: 'Trial balance, profit and loss, balance sheet, aged receivables and payables.',
+    children: [
+      { path: '/reports', label: 'Trial balance' },
+      { path: '/reports/profit-and-loss', label: 'Profit and loss' },
+      { path: '/reports/balance-sheet', label: 'Balance sheet' },
+      { path: '/reports/cash-flow', label: 'Cash flow' },
+      { path: '/reports/aged-receivables', label: 'Aged receivables' },
+      { path: '/reports/aged-payables', label: 'Aged payables' },
+    ],
+  },
 ]
 
 export const settingsNavigation: NavigationItem[] = [
@@ -32,3 +76,18 @@ export const settingsNavigation: NavigationItem[] = [
     minimumRole: 'admin',
   },
 ]
+
+/** Whether `pathname` is `path` or a page under it. */
+export function isUnder(pathname: string, path: string): boolean {
+  return path === '/' ? pathname === '/' : pathname === path || pathname.startsWith(`${path}/`)
+}
+
+/**
+ * The child of `item` that `pathname` belongs to: the longest path that matches. The
+ * first child has the section's own path, so it is the answer for any other page there.
+ */
+export function activeChild(item: NavigationItem, pathname: string): string | null {
+  const matches = (item.children ?? []).filter((child) => isUnder(pathname, child.path))
+  if (matches.length === 0) return null
+  return matches.reduce((best, child) => (child.path.length > best.path.length ? child : best)).path
+}

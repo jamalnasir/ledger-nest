@@ -1,4 +1,6 @@
+import '@fontsource-variable/inter'
 import '@mantine/core/styles.css'
+import './app.css'
 import './print.css'
 
 import { MantineProvider } from '@mantine/core'
@@ -9,6 +11,7 @@ import { RouterProvider } from 'react-router'
 
 import { AuthProvider } from './features/auth/AuthProvider.tsx'
 import { router } from './routes/router.tsx'
+import { theme } from './theme.ts'
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } },
@@ -16,7 +19,7 @@ const queryClient = new QueryClient({
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <MantineProvider defaultColorScheme="auto">
+    <MantineProvider theme={theme} defaultColorScheme="light">
       <QueryClientProvider client={queryClient}>
         <AuthProvider>
           <RouterProvider router={router} />

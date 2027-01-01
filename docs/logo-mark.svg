@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="128" height="128" role="img" aria-label="LedgerNest">
-  <rect width="64" height="64" rx="15" fill="#1864ab"/>
+  <rect width="64" height="64" rx="15" fill="#f26522"/>
   <path d="M13 29a19 19 0 0 0 38 0" fill="none" stroke="#fff" stroke-width="5.5" stroke-linecap="round"/>
-  <path d="M23 29a9 9 0 0 0 18 0" fill="none" stroke="#a5d8ff" stroke-width="5.5" stroke-linecap="round"/>
+  <path d="M23 29a9 9 0 0 0 18 0" fill="none" stroke="#ffd3bd" stroke-width="5.5" stroke-linecap="round"/>
   <circle cx="32" cy="17.5" r="5.5" fill="#fff"/>
 </svg>

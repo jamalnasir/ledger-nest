@@ -20,7 +20,7 @@ export function Logo({ size = 30, withWordmark = true }: Props) {
         height={size}
         aria-hidden="true"
       >
-        <rect width="64" height="64" rx="15" fill="#1864ab" />
+        <rect width="64" height="64" rx="15" fill="#f26522" />
         <path
           d="M13 29a19 19 0 0 0 38 0"
           fill="none"
@@ -31,7 +31,7 @@ export function Logo({ size = 30, withWordmark = true }: Props) {
         <path
           d="M23 29a9 9 0 0 0 18 0"
           fill="none"
-          stroke="#a5d8ff"
+          stroke="#ffd3bd"
           strokeWidth="5.5"
           strokeLinecap="round"
         />
@@ -42,7 +42,7 @@ export function Logo({ size = 30, withWordmark = true }: Props) {
           <Text span inherit fw={700}>
             Ledger
           </Text>
-          <Text span inherit fw={500} c="blue">
+          <Text span inherit fw={700} c="orange.6">
             Nest
           </Text>
         </Text>

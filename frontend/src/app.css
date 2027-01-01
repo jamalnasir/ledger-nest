@@ -1,0 +1,155 @@
+/*
+ * The look of the app: a pale grey page, white panels with a hairline border, an orange
+ * accent and a deep teal for figures. Each colour has a light and a dark value.
+ */
+:root {
+  --ln-page: #f7f8f9;
+  --ln-panel: #ffffff;
+  --ln-line: #e5e7eb;
+  --ln-muted: #6b7280;
+  --ln-teal: #0e4a5b;
+  --ln-track: #eceef1;
+  --ln-band: #f9fafb;
+  --ln-text: #374151;
+  --ln-strong: #111827;
+  --ln-hover: #f3f4f6;
+  --ln-active: #f1f2f4;
+  --ln-solid: #1f2937;
+  --ln-on-solid: #ffffff;
+}
+
+/* Mantine marks the root element with the theme in use. */
+:root[data-mantine-color-scheme='dark'] {
+  --ln-page: #14171a;
+  --ln-panel: #1b1f23;
+  --ln-line: #2c3237;
+  --ln-muted: #9aa4ae;
+  --ln-teal: #3d8ea5;
+  --ln-track: #2a2f34;
+  --ln-band: #20252a;
+  --ln-text: #c9d1d9;
+  --ln-strong: #ffffff;
+  --ln-hover: #252a30;
+  --ln-active: #262b31;
+  --ln-solid: #e5e7eb;
+  --ln-on-solid: #111827;
+}
+
+body {
+  background: var(--ln-page);
+  font-feature-settings: 'cv11', 'ss01';
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Amounts line up in columns. */
+table {
+  font-variant-numeric: tabular-nums;
+}
+
+.mantine-AppShell-main {
+  background: var(--ln-page);
+}
+
+.mantine-AppShell-header,
+.mantine-AppShell-navbar {
+  background: var(--ln-panel);
+  border-color: var(--ln-line);
+}
+
+.mantine-Card-root,
+.mantine-Paper-root[data-with-border] {
+  background: var(--ln-panel);
+  border-color: var(--ln-line);
+}
+
+/* Table headings: small, quiet, on a pale band. */
+.mantine-Table-thead .mantine-Table-th {
+  background: var(--ln-band);
+  color: var(--ln-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.mantine-Table-table {
+  --table-border-color: var(--ln-line);
+}
+
+/* The menu: a tinted block for the open section, an orange marker for the current page. */
+.ln-nav-label {
+  color: var(--ln-muted);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 14px 10px 6px;
+}
+
+.ln-nav-link {
+  border-radius: 6px;
+  color: var(--ln-text);
+  font-weight: 500;
+  padding: 7px 10px;
+}
+
+.ln-nav-link:hover {
+  background: var(--ln-hover);
+}
+
+.ln-nav-link[data-active] {
+  background: var(--ln-active);
+  color: var(--ln-strong);
+}
+
+.ln-nav-link[data-active] .mantine-NavLink-section {
+  color: var(--mantine-color-orange-6);
+}
+
+.ln-nav-sub {
+  border-left: 2px solid transparent;
+  border-radius: 0;
+  color: var(--ln-muted);
+  font-size: 0.8125rem;
+  margin-left: 18px;
+  padding: 5px 12px;
+}
+
+.ln-nav-sub:hover {
+  background: transparent;
+  color: var(--ln-strong);
+}
+
+.ln-nav-sub[data-active] {
+  background: transparent;
+  border-left-color: var(--mantine-color-orange-6);
+  color: var(--mantine-color-orange-6);
+}
+
+/* A round badge that holds an icon, as on the dashboard figures. */
+.ln-icon-ring {
+  align-items: center;
+  border: 1px solid var(--ln-line);
+  border-radius: 50%;
+  color: var(--ln-text);
+  display: inline-flex;
+  flex: none;
+  height: 36px;
+  justify-content: center;
+  width: 36px;
+}
+
+.ln-icon-solid {
+  align-items: center;
+  background: var(--ln-solid);
+  border-radius: 50%;
+  color: var(--ln-on-solid);
+  display: inline-flex;
+  flex: none;
+  height: 40px;
+  justify-content: center;
+  width: 40px;
+}
+
+:focus-visible {
+  outline-color: var(--mantine-color-orange-6);
+}

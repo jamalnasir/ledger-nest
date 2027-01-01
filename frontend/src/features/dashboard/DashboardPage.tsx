@@ -1,8 +1,23 @@
-import { Anchor, Card, Group, Loader, SimpleGrid, Stack, Text, Title } from '@mantine/core'
+import { Card, Grid, Group, Loader, SimpleGrid, Stack, Text, Title, UnstyledButton } from '@mantine/core'
+import {
+  IconArrowsExchange,
+  IconBuildingBank,
+  IconCash,
+  IconChartLine,
+  IconChecklist,
+  IconFileInvoice,
+  IconNotebook,
+  IconReceipt2,
+  IconReportMoney,
+  IconShoppingCart,
+  IconTruckDelivery,
+  type Icon,
+} from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router'
 
 import { apiFetch } from '../../api/client.ts'
+import { roleAtLeast } from '../../api/types.ts'
 import { FormError } from '../../components/FormError.tsx'
 import { formatDate, todayIso } from '../../utils/dates.ts'
 import { formatMoney } from '../../utils/money.ts'
@@ -41,19 +56,25 @@ interface FigureProps {
   /** Shown in red, for something that needs attention. */
   warning?: boolean
   to: string
+  icon: Icon
 }
 
-function Figure({ label, value, note, warning = false, to }: FigureProps) {
+function Figure({ label, value, note, warning = false, to, icon: IconFor }: FigureProps) {
   return (
     <Card withBorder component={Link} to={to} style={{ textDecoration: 'none' }}>
-      <Text size="sm" c="dimmed">
-        {label}
-      </Text>
-      <Text fz={26} fw={600}>
+      <Group justify="space-between" align="flex-start" wrap="nowrap">
+        <Text size="sm" c="dimmed">
+          {label}
+        </Text>
+        <span className="ln-icon-ring">
+          <IconFor size={18} stroke={1.6} />
+        </span>
+      </Group>
+      <Text fz={24} fw={700} mt={6} style={{ fontVariantNumeric: 'tabular-nums' }}>
         {value}
       </Text>
       {note && (
-        <Text size="sm" c={warning ? 'red' : 'dimmed'}>
+        <Text size="xs" c={warning ? 'red' : 'dimmed'} mt={2}>
           {note}
         </Text>
       )}
@@ -61,51 +82,83 @@ function Figure({ label, value, note, warning = false, to }: FigureProps) {
   )
 }
 
-/** Income and expenses of the last months as two bars each, scaled to the largest. */
+/**
+ * The profit of each of the last months as a filled pill: the track is the largest
+ * income of the period, the fill is that month's income, and the label inside is what
+ * was left after expenses. The current month is in the accent colour.
+ */
 function MonthBars({ months, money }: { months: Month[]; money: (value: string) => string }) {
-  const largest = Math.max(...months.flatMap((m) => [Number(m.income), Number(m.expenses)]), 1)
-  const height = (value: string) => `${Math.max((Number(value) / largest) * 120, 2)}px`
+  const largest = Math.max(...months.map((m) => Number(m.income)), 1)
   const name = (iso: string) => {
     const [year, month] = iso.split('-').map(Number)
     return new Date(year, month - 1, 1).toLocaleDateString(undefined, { month: 'short' })
   }
+  const short = (value: number) =>
+    new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(value)
   return (
-    <Group align="flex-end" gap="sm" wrap="nowrap" style={{ overflowX: 'auto' }}>
-      {months.map((month) => (
-        <Stack key={month.month} gap={4} align="center">
-          <Group
-            align="flex-end"
-            gap={4}
-            h={124}
-            wrap="nowrap"
-            role="img"
-            aria-label={`${name(month.month)}: income ${money(month.income)}, expenses ${money(month.expenses)}`}
-          >
+    <Group align="flex-end" gap="md" wrap="nowrap" grow>
+      {months.map((month, index) => {
+        const income = Number(month.income)
+        const profit = income - Number(month.expenses)
+        const current = index === months.length - 1
+        return (
+          <Stack key={month.month} gap={8} align="center">
             <div
-              title={`Income ${money(month.income)}`}
+              role="img"
+              aria-label={`${name(month.month)}: income ${money(month.income)}, expenses ${money(month.expenses)}`}
+              title={`Income ${money(month.income)} · expenses ${money(month.expenses)}`}
               style={{
-                width: 14,
-                height: height(month.income),
-                background: 'var(--mantine-color-green-6)',
-                borderRadius: 3,
+                alignItems: 'flex-end',
+                background: 'var(--ln-track)',
+                borderRadius: 14,
+                display: 'flex',
+                height: 170,
+                maxWidth: 76,
+                overflow: 'hidden',
+                width: '100%',
               }}
-            />
-            <div
-              title={`Expenses ${money(month.expenses)}`}
-              style={{
-                width: 14,
-                height: height(month.expenses),
-                background: 'var(--mantine-color-orange-6)',
-                borderRadius: 3,
-              }}
-            />
-          </Group>
-          <Text size="xs" c="dimmed">
-            {name(month.month)}
-          </Text>
-        </Stack>
-      ))}
+            >
+              <div
+                style={{
+                  alignItems: 'flex-end',
+                  background: current ? 'var(--mantine-color-orange-6)' : 'var(--ln-teal)',
+                  borderRadius: 14,
+                  color: '#fff',
+                  fontSize: 11,
+                  fontWeight: 600,
+                  // A month with no income shows the empty track only.
+                  display: income > 0 ? 'flex' : 'none',
+                  height: `${Math.max((income / largest) * 100, 18)}%`,
+                  justifyContent: 'center',
+                  paddingBottom: 8,
+                  width: '100%',
+                }}
+              >
+                {income > 0 ? short(profit) : ''}
+              </div>
+            </div>
+            <Text size="xs" c="dimmed">
+              {name(month.month)}
+            </Text>
+          </Stack>
+        )
+      })}
     </Group>
+  )
+}
+
+function QuickAction({ to, label, icon: IconFor }: { to: string; label: string; icon: Icon }) {
+  return (
+    <UnstyledButton component={Link} to={to}>
+      <Stack gap={6} align="center">
+        <span className="ln-icon-solid">
+          <IconFor size={19} stroke={1.6} />
+        </span>
+        <Text size="xs" ta="center" c="dimmed">
+          {label}
+        </Text>
+      </Stack>
+    </UnstyledButton>
   )
 }
 
@@ -119,17 +172,19 @@ export function DashboardPage() {
   })
   const money = (value: string) => formatMoney(value, organisation.base_currency)
   const data = dashboard.data
+  const canWrite = roleAtLeast(organisation.role, 'clerk')
+  const canPost = roleAtLeast(organisation.role, 'accountant')
 
   const todo = data
     ? [
         {
           count: data.unmatched_statement_lines,
-          label: 'bank statement lines to match',
+          label: 'Bank statement lines to match',
           to: '/banking',
         },
-        { count: data.draft_invoices, label: 'draft invoices and credit notes', to: '/sales' },
-        { count: data.draft_bills, label: 'draft bills and vendor credits', to: '/purchases' },
-        { count: data.draft_entries, label: 'draft journal entries', to: '/ledger' },
+        { count: data.draft_invoices, label: 'Draft invoices and credit notes', to: '/sales' },
+        { count: data.draft_bills, label: 'Draft bills and vendor credits', to: '/purchases' },
+        { count: data.draft_entries, label: 'Draft journal entries', to: '/ledger' },
       ].filter((item) => item.count > 0)
     : []
 
@@ -149,6 +204,7 @@ export function DashboardPage() {
           <SimpleGrid cols={{ base: 1, xs: 2, lg: 4 }}>
             <Figure
               label="Cash"
+              icon={IconCash}
               value={money(data.cash)}
               note={
                 data.bank_accounts === 0
@@ -159,6 +215,7 @@ export function DashboardPage() {
             />
             <Figure
               label="Customers owe you"
+              icon={IconFileInvoice}
               value={money(data.receivables)}
               note={
                 Number(data.receivables_overdue) > 0
@@ -170,6 +227,7 @@ export function DashboardPage() {
             />
             <Figure
               label="You owe vendors"
+              icon={IconTruckDelivery}
               value={money(data.payables)}
               note={
                 Number(data.payables_overdue) > 0
@@ -181,6 +239,7 @@ export function DashboardPage() {
             />
             <Figure
               label={data.net_profit.startsWith('-') ? 'Loss this year' : 'Profit this year'}
+              icon={IconChartLine}
               value={money(data.net_profit.replace('-', ''))}
               note={`Since ${formatDate(data.year_start)}`}
               warning={data.net_profit.startsWith('-')}
@@ -188,34 +247,84 @@ export function DashboardPage() {
             />
           </SimpleGrid>
 
-          <SimpleGrid cols={{ base: 1, md: 2 }}>
-            <Card withBorder>
-              <Stack gap="sm">
-                <Group justify="space-between">
-                  <Text fw={600}>Income and expenses</Text>
-                  <Text size="sm" c="dimmed">
-                    <span style={{ color: 'var(--mantine-color-green-6)' }}>■</span> income{' '}
-                    <span style={{ color: 'var(--mantine-color-orange-6)' }}>■</span> expenses
-                  </Text>
-                </Group>
-                <MonthBars months={data.months} money={money} />
-                <Text size="sm" c="dimmed">
-                  This year so far: income {money(data.income)}, expenses {money(data.expenses)}.
-                </Text>
+          <Grid>
+            <Grid.Col span={{ base: 12, md: 8 }}>
+              <Card withBorder h="100%">
+                <Stack gap="lg">
+                  <Group justify="space-between">
+                    <Group gap="xs">
+                      <IconReportMoney size={18} stroke={1.7} color="var(--mantine-color-orange-6)" />
+                      <Text fw={600}>Income by month</Text>
+                    </Group>
+                    <Text size="xs" c="dimmed">
+                      The figure in each bar is what was left after expenses
+                    </Text>
+                  </Group>
+                  <MonthBars months={data.months} money={money} />
+                  <SimpleGrid cols={{ base: 1, xs: 3 }}>
+                    {[
+                      { label: 'Income this year', value: data.income },
+                      { label: 'Expenses this year', value: data.expenses },
+                      { label: 'Left over', value: data.net_profit },
+                    ].map((item) => (
+                      <Card key={item.label} withBorder padding="sm">
+                        <Text size="xs" c="dimmed">
+                          {item.label}
+                        </Text>
+                        <Text fw={600}>{money(item.value)}</Text>
+                      </Card>
+                    ))}
+                  </SimpleGrid>
+                </Stack>
+              </Card>
+            </Grid.Col>
+            <Grid.Col span={{ base: 12, md: 4 }}>
+              <Stack h="100%">
+                <Card withBorder>
+                  <Stack gap="sm">
+                    <Group gap="xs">
+                      <IconChecklist size={18} stroke={1.7} color="var(--mantine-color-orange-6)" />
+                      <Text fw={600}>Waiting for you</Text>
+                    </Group>
+                    {todo.length === 0 && (
+                      <Text c="dimmed" size="sm">
+                        Nothing. Everything is up to date.
+                      </Text>
+                    )}
+                    {todo.map((item) => (
+                      <UnstyledButton key={item.to} component={Link} to={item.to}>
+                        <Group justify="space-between" wrap="nowrap">
+                          <Text size="sm">{item.label}</Text>
+                          <Text fw={700} c="orange.6">
+                            {item.count}
+                          </Text>
+                        </Group>
+                      </UnstyledButton>
+                    ))}
+                  </Stack>
+                </Card>
+                {canWrite && (
+                  <Card withBorder style={{ flex: 1 }}>
+                    <Stack gap="md">
+                      <Text fw={600}>Quick actions</Text>
+                      <SimpleGrid cols={2} verticalSpacing="lg">
+                        <QuickAction to="/sales/invoices/new" label="New invoice" icon={IconReceipt2} />
+                        <QuickAction to="/purchases/bills/new" label="New bill" icon={IconShoppingCart} />
+                        <QuickAction to="/ledger/entries/new" label="New journal entry" icon={IconNotebook} />
+                        <QuickAction to="/banking" label="Match bank lines" icon={IconBuildingBank} />
+                        {canPost && (
+                          <>
+                            <QuickAction to="/sales/payments/new" label="Payment received" icon={IconCash} />
+                            <QuickAction to="/purchases/payments/new" label="Pay a vendor" icon={IconArrowsExchange} />
+                          </>
+                        )}
+                      </SimpleGrid>
+                    </Stack>
+                  </Card>
+                )}
               </Stack>
-            </Card>
-            <Card withBorder>
-              <Stack gap="sm">
-                <Text fw={600}>Waiting for you</Text>
-                {todo.length === 0 && <Text c="dimmed">Nothing. Everything is up to date.</Text>}
-                {todo.map((item) => (
-                  <Anchor key={item.to} component={Link} to={item.to}>
-                    {item.count} {item.label}
-                  </Anchor>
-                ))}
-              </Stack>
-            </Card>
-          </SimpleGrid>
+            </Grid.Col>
+          </Grid>
         </>
       )}
     </Stack>
