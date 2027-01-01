@@ -30,6 +30,22 @@ class Settings(BaseSettings):
     # Never turn this on for an installation that holds real data.
     demo_mode: bool = False
 
+    # How emails leave the application:
+    #   "log"    writes them to the server log instead of sending. For development only:
+    #            the log then holds password-reset links.
+    #   "smtp"   hands them to the worker, which sends them through SMTP_HOST.
+    #   "memory" keeps them in the process, for tests.
+    mail_backend: Literal["log", "smtp", "memory"] = "log"
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: SecretStr = SecretStr("")
+    # "starttls" upgrades a plain connection (port 587), "ssl" connects encrypted (465).
+    smtp_security: Literal["starttls", "ssl", "none"] = "starttls"
+    mail_from: str = "LedgerNest <no-reply@localhost>"
+    # The address people open the app at; links in emails start with it.
+    app_url: str = "http://localhost:8080"
+
 
 @lru_cache
 def get_settings() -> Settings:

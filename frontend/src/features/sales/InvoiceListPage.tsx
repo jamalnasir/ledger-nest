@@ -21,7 +21,8 @@ import { FormError } from '../../components/FormError.tsx'
 import { formatDate } from '../../utils/dates.ts'
 import { formatMoney } from '../../utils/money.ts'
 import { useOrganisation } from '../auth/auth-context.ts'
-import { invoiceLabel, invoiceState, useCustomers, useSalesKey } from './sales-api.ts'
+import type { InvoiceKind } from '../../api/sales-types.ts'
+import { invoiceLabel, invoiceState, kindName, useCustomers, useSalesKey } from './sales-api.ts'
 
 const PAGE_SIZE = 25
 type Filter = 'all' | 'posted' | 'draft' | 'void'
@@ -33,13 +34,15 @@ export function InvoiceListPage() {
   // The customer filter lives in the address, so the Customers page can link to it.
   const [params, setParams] = useSearchParams()
   const customerId = params.get('customer') ?? ''
+  const [kind, setKind] = useState<InvoiceKind>('invoice')
   const [filter, setFilter] = useState<Filter>('all')
   const [page, setPage] = useState(1)
 
   const invoices = useQuery({
-    queryKey: key('invoices', filter, customerId, page),
+    queryKey: key('invoices', kind, filter, customerId, page),
     queryFn: () => {
       const query = new URLSearchParams({
+        kind,
         limit: String(PAGE_SIZE),
         offset: String((page - 1) * PAGE_SIZE),
       })
@@ -56,6 +59,18 @@ export function InvoiceListPage() {
     <>
       <Group justify="space-between" align="flex-end">
         <Group align="flex-end">
+          <SegmentedControl
+            aria-label="Kind of document"
+            value={kind}
+            onChange={(value) => {
+              setKind(value as InvoiceKind)
+              setPage(1)
+            }}
+            data={[
+              { value: 'invoice', label: 'Invoices' },
+              { value: 'credit_note', label: 'Credit notes' },
+            ]}
+          />
           <SegmentedControl
             aria-label="Show invoices"
             value={filter}
@@ -85,8 +100,11 @@ export function InvoiceListPage() {
           />
         </Group>
         {roleAtLeast(organisation.role, 'clerk') && (
-          <Button component={Link} to="/sales/invoices/new">
-            New invoice
+          <Button
+            component={Link}
+            to={kind === 'invoice' ? '/sales/invoices/new' : '/sales/credit-notes/new'}
+          >
+            New {kindName(kind)}
           </Button>
         )}
       </Group>
@@ -95,7 +113,7 @@ export function InvoiceListPage() {
       {invoices.isPending && <Loader aria-label="Loading invoices" />}
       {invoices.data?.items.length === 0 && (
         <Text c="dimmed">
-          {filter === 'all' && !customerId ? 'No invoices yet.' : 'No invoices match.'}
+          {filter === 'all' && !customerId ? `No ${kindName(kind)}s yet.` : 'Nothing matches.'}
         </Text>
       )}
       {invoices.data && invoices.data.items.length > 0 && (
@@ -103,12 +121,12 @@ export function InvoiceListPage() {
           <Table verticalSpacing="sm" highlightOnHover>
             <Table.Thead>
               <Table.Tr>
-                <Table.Th>Invoice</Table.Th>
+                <Table.Th>Number</Table.Th>
                 <Table.Th>Customer</Table.Th>
                 <Table.Th>Date</Table.Th>
-                <Table.Th>Due</Table.Th>
+                {kind === 'invoice' && <Table.Th>Due</Table.Th>}
                 <Table.Th ta="right">Total</Table.Th>
-                <Table.Th ta="right">Owed</Table.Th>
+                <Table.Th ta="right">{kind === 'invoice' ? 'Owed' : 'Credit left'}</Table.Th>
                 <Table.Th>Status</Table.Th>
               </Table.Tr>
             </Table.Thead>
@@ -124,7 +142,7 @@ export function InvoiceListPage() {
                     </Table.Td>
                     <Table.Td>{invoice.customer_name}</Table.Td>
                     <Table.Td>{formatDate(invoice.invoice_date)}</Table.Td>
-                    <Table.Td>{formatDate(invoice.due_date)}</Table.Td>
+                    {kind === 'invoice' && <Table.Td>{formatDate(invoice.due_date)}</Table.Td>}
                     <Table.Td ta="right">{money(invoice.total)}</Table.Td>
                     <Table.Td ta="right">
                       {invoice.status === 'posted' ? money(invoice.balance) : ''}

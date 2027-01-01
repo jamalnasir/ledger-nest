@@ -23,9 +23,11 @@ import { fromUnits, toUnits } from '../../utils/decimal.ts'
 import { formatMoney } from '../../utils/money.ts'
 import { useOrganisation } from '../auth/auth-context.ts'
 import { useAccounts } from '../ledger/ledger-api.ts'
+import { ApplyCreditPanel } from './ApplyCreditPanel.tsx'
 import {
   billLabel,
   billState,
+  kindName,
   paymentLabel,
   useRefreshPurchases,
   usePurchasesKey,
@@ -61,6 +63,12 @@ export function BillPage() {
       await refresh()
     },
   })
+  // A vendor credit is taken off a bill through the vendor credit's own address.
+  const unapply = useMutation({
+    mutationFn: ({ from, bill }: { from: number; bill: number }) =>
+      apiFetch(`/purchases/bills/${from}/unapply`, { method: 'POST', body: { bill_id: bill } }),
+    onSuccess: refresh,
+  })
   const remove = useMutation({
     mutationFn: () => apiFetch(path, { method: 'DELETE' }),
     onSuccess: async () => {
@@ -75,8 +83,13 @@ export function BillPage() {
   const money = (value: string) => formatMoney(value, organisation.base_currency)
   const state = billState(data)
   const label = billLabel(data)
+  const noun = kindName(data.kind)
+  const isCredit = data.kind === 'vendor_credit'
   const owed = toUnits(data.balance) > 0n
-  const unpaid = toUnits(data.amount_paid) === 0n
+  // Nothing paid and no credit applied, so the document can still be voided.
+  const untouched = toUnits(data.amount_paid) === 0n && toUnits(data.amount_credited) === 0n
+  const removeCredit = (billId: number) =>
+    unapply.mutate(isCredit ? { from: data.id, bill: billId } : { from: billId, bill: data.id })
   const accountName = (id: number) => {
     const account = accounts.data?.find((a) => a.id === id)
     return account ? `${account.code} ${account.name}` : ''
@@ -88,7 +101,9 @@ export function BillPage() {
       <Group justify="space-between" align="flex-start">
         <div>
           <Group gap="sm">
-            <Title order={3}>{data.status === 'draft' ? 'Draft bill' : `Bill ${label}`}</Title>
+            <Title order={3}>
+              {data.status === 'draft' ? `Draft ${noun}` : `${isCredit ? 'Vendor credit' : 'Bill'} ${label}`}
+            </Title>
             <Badge color={state.color} variant="light">
               {state.label}
             </Badge>
@@ -97,7 +112,8 @@ export function BillPage() {
             <Anchor component={Link} to={`/purchases?vendor=${data.vendor_id}`}>
               {data.vendor_name}
             </Anchor>{' '}
-            · {formatDate(data.bill_date)} · due {formatDate(data.due_date)}
+            · {formatDate(data.bill_date)}
+            {!isCredit && ` · due ${formatDate(data.due_date)}`}
           </Text>
           {data.reference && <Text c="dimmed">Vendor reference: {data.reference}</Text>}
           {data.journal_entry_id !== null && (
@@ -123,15 +139,15 @@ export function BillPage() {
           )}
           {data.status === 'draft' && isAccountant && (
             <Button loading={post.isPending} onClick={() => post.mutate()}>
-              Post bill
+              Post {noun}
             </Button>
           )}
-          {data.status === 'posted' && isAccountant && unpaid && (
+          {data.status === 'posted' && isAccountant && untouched && (
             <Button variant="default" onClick={() => setDialog('void')}>
               Void
             </Button>
           )}
-          {data.status === 'posted' && isAccountant && owed && (
+          {data.status === 'posted' && isAccountant && owed && !isCredit && (
             <Button
               component={Link}
               to={`/purchases/payments/new?vendor=${data.vendor_id}&bill=${data.id}`}
@@ -142,7 +158,7 @@ export function BillPage() {
         </Group>
       </Group>
 
-      <FormError error={post.error} />
+      <FormError error={post.error ?? unapply.error} />
 
       <Table.ScrollContainer minWidth={680}>
         <Table verticalSpacing="sm">
@@ -191,15 +207,25 @@ export function BillPage() {
             </Table.Tr>
             {data.status === 'posted' && (
               <>
-                <Table.Tr>
-                  <Table.Td colSpan={5} ta="right">
-                    Paid
-                  </Table.Td>
-                  <Table.Td ta="right">{money(data.amount_paid)}</Table.Td>
-                </Table.Tr>
+                {!isCredit && (
+                  <Table.Tr>
+                    <Table.Td colSpan={5} ta="right">
+                      Paid
+                    </Table.Td>
+                    <Table.Td ta="right">{money(data.amount_paid)}</Table.Td>
+                  </Table.Tr>
+                )}
+                {(isCredit || toUnits(data.amount_credited) > 0n) && (
+                  <Table.Tr>
+                    <Table.Td colSpan={5} ta="right">
+                      {isCredit ? 'Applied to bills' : 'Vendor credits applied'}
+                    </Table.Td>
+                    <Table.Td ta="right">{money(data.amount_credited)}</Table.Td>
+                  </Table.Tr>
+                )}
                 <Table.Tr>
                   <Table.Th colSpan={5} ta="right">
-                    Still owed
+                    {isCredit ? 'Credit left' : 'Still owed'}
                   </Table.Th>
                   <Table.Th ta="right">{money(data.balance)}</Table.Th>
                 </Table.Tr>
@@ -237,21 +263,65 @@ export function BillPage() {
         </div>
       )}
 
+      {data.credits.length > 0 && (
+        <div>
+          <Text fw={600}>{isCredit ? 'Applied to' : 'Vendor credits applied'}</Text>
+          <Table verticalSpacing="xs" maw={560}>
+            <Table.Tbody>
+              {data.credits.map((credit) => (
+                <Table.Tr key={credit.bill_id}>
+                  <Table.Td>
+                    <Anchor component={Link} to={`/purchases/bills/${credit.bill_id}`}>
+                      {billLabel({
+                        number: credit.number,
+                        kind: isCredit ? 'bill' : 'vendor_credit',
+                      })}
+                    </Anchor>
+                  </Table.Td>
+                  <Table.Td>{formatDate(credit.allocated_on)}</Table.Td>
+                  <Table.Td ta="right">{money(credit.amount)}</Table.Td>
+                  <Table.Td ta="right">
+                    {isAccountant && (
+                      <Button
+                        variant="subtle"
+                        size="compact-sm"
+                        loading={unapply.isPending}
+                        onClick={() => removeCredit(credit.bill_id)}
+                      >
+                        Remove
+                      </Button>
+                    )}
+                  </Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+        </div>
+      )}
+
+      {isCredit && data.status === 'posted' && owed && isAccountant && (
+        <ApplyCreditPanel
+          vendorId={data.vendor_id}
+          available={data.balance}
+          applyPath={`/purchases/bills/${data.id}/apply`}
+        />
+      )}
+
       <VoidDialog
         opened={dialog === 'void'}
         onClose={() => setDialog(null)}
-        title={`Void bill ${label}`}
+        title={`Void ${noun} ${label}`}
         pending={voidBill.isPending}
         error={voidBill.error}
         onConfirm={(entryDate) => voidBill.mutate(entryDate)}
       >
-        The bill stays on record as void and its journal entry is reversed. The number{' '}
+        The {noun} stays on record as void and its journal entry is reversed. The number{' '}
         {label} is not used again. This cannot be undone.
       </VoidDialog>
 
       <Modal opened={dialog === 'delete'} onClose={() => setDialog(null)} title="Delete draft">
         <Stack>
-          <Text>Delete this draft bill? This cannot be undone.</Text>
+          <Text>Delete this draft {noun}? This cannot be undone.</Text>
           <FormError error={remove.error} />
           <Group justify="flex-end">
             <Button variant="default" onClick={() => setDialog(null)}>

@@ -15,7 +15,11 @@ export interface LedgerAccount {
   type: AccountType
   parent_id: number | null
   is_active: boolean
+  /** Where the account goes on the cash flow statement; null is the default for its type. */
+  cash_flow: CashFlowSection | null
 }
+
+export type CashFlowSection = 'operating' | 'investing' | 'financing'
 
 export type PeriodStatus = 'open' | 'closed' | 'locked'
 
@@ -50,6 +54,9 @@ export interface JournalLine {
   description: string | null
   debit: string
   credit: string
+  /** In the entry's own currency; zero unless the entry is in a foreign currency. */
+  foreign_debit: string
+  foreign_credit: string
 }
 
 export interface JournalEntrySummary {
@@ -67,6 +74,10 @@ export interface JournalEntrySummary {
   /** The document that posted this entry, if any. Voiding the document undoes the entry. */
   source_type: 'invoice' | 'customer_payment' | 'bill' | 'vendor_payment' | null
   source_id: number | null
+  /** Null for an entry in the organisation's own currency. */
+  currency: string | null
+  /** What one unit of `currency` was worth in the organisation's currency. */
+  exchange_rate: string | null
   created_at: string
   posted_at: string | null
 }
@@ -143,4 +154,21 @@ export interface BalanceSheet {
   total_assets: string
   total_liabilities: string
   total_equity: string
+}
+
+export interface CashFlow {
+  date_from: string
+  date_to: string
+  /** How many bank and cash accounts the statement follows. */
+  cash_accounts: number
+  net_profit: string
+  operating: ReportLine[]
+  investing: ReportLine[]
+  financing: ReportLine[]
+  total_operating: string
+  total_investing: string
+  total_financing: string
+  net_change: string
+  opening_cash: string
+  closing_cash: string
 }

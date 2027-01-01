@@ -117,6 +117,7 @@ def test_account_create_update_delete(client: TestClient) -> None:
         "type": "asset",
         "parent_id": None,
         "is_active": False,
+        "cash_flow": None,
     }
     assert client.delete(f"{ACCOUNTS}/{account_id}", headers=ada.headers).status_code == 204
     assert "1021" not in _codes(client, ada)
@@ -586,3 +587,113 @@ def test_posted_entries_cannot_be_changed_in_code_either(
         entry.lines.pop()
         session.commit()
         assert len(entry.lines) == 1
+
+
+# --- Entries in another currency -----------------------------------------------------
+
+
+def test_an_entry_in_a_foreign_currency_is_kept_in_both(client: TestClient) -> None:
+    ada = register(client, "ada@example.com")  # the organisation's currency is USD
+    codes = _codes(client, ada)
+    body = {
+        "entry_date": str(TODAY),
+        "description": "Sale to a customer in Europe",
+        "currency": "EUR",
+        "exchange_rate": "1.0837",
+        "post": True,
+        "lines": [
+            {"account_id": codes["1010"], "debit": "100.00"},
+            {"account_id": codes["4000"], "credit": "33.33"},
+            {"account_id": codes["4000"], "credit": "33.33"},
+            {"account_id": codes["4100"], "credit": "33.34"},
+        ],
+    }
+    posted = client.post(ENTRIES, json=body, headers=ada.headers)
+    assert posted.status_code == 201, posted.text
+    entry = posted.json()
+    assert (entry["currency"], entry["exchange_rate"], entry["total"]) == (
+        "EUR",
+        "1.0837",
+        "108.3700",
+    )
+    # Each line is converted and rounded: 36.12 + 36.12 + 36.13 = 108.37, so nothing is
+    # left over here, and the ledger balances in USD.
+    assert [
+        (row["foreign_debit"], row["foreign_credit"], row["debit"], row["credit"])
+        for row in entry["lines"]
+    ] == [
+        ("100.0000", "0.0000", "108.3700", "0.0000"),
+        ("0.0000", "33.3300", "0.0000", "36.1200"),
+        ("0.0000", "33.3300", "0.0000", "36.1200"),
+        ("0.0000", "33.3400", "0.0000", "36.1300"),
+    ]
+
+    # The reversal uses the same rate and both sets of amounts, swapped.
+    reversal = client.post(
+        f"{ENTRIES}/{entry['id']}/reverse", json={"entry_date": str(TODAY)}, headers=ada.headers
+    ).json()
+    assert (reversal["currency"], reversal["lines"][0]["foreign_credit"]) == ("EUR", "100.0000")
+    balance = client.get(
+        "/api/ledger/trial-balance", params={"as_of": str(TODAY)}, headers=ada.headers
+    ).json()
+    assert (balance["total_debit"], balance["total_credit"]) == ("0.0000", "0.0000")
+
+
+def test_foreign_currency_rounding_and_rules(client: TestClient) -> None:
+    ada = register(client, "ada@example.com")
+    codes = _codes(client, ada)
+
+    def entry(lines: list[dict[str, Any]], **extra: Any) -> Any:
+        body = {"entry_date": str(TODAY), "description": "Foreign", "lines": lines, **extra}
+        return client.post(ENTRIES, json=body, headers=ada.headers)
+
+    split = [
+        {"account_id": codes["1010"], "debit": "10.00"},
+        {"account_id": codes["4000"], "credit": "5.00"},
+        {"account_id": codes["4100"], "credit": "5.00"},
+    ]
+    # 10 at 0.333 is 3.33, but two halves are 1.67 each (3.34). One credit gives up a cent.
+    rounded = entry(split, currency="GBP", exchange_rate="0.333", post=True)
+    assert rounded.status_code == 201, rounded.text
+    assert [(row["debit"], row["credit"]) for row in rounded.json()["lines"]] == [
+        ("3.3300", "0.0000"),
+        ("0.0000", "1.6600"),
+        ("0.0000", "1.6700"),
+    ]
+
+    assert entry(split, currency="GBP").status_code == 422  # no rate
+    assert entry(split, currency="gbp", exchange_rate="1.2").status_code == 422
+    assert entry(split, currency="GBP", exchange_rate="0").status_code == 422
+    worthless = entry(split, currency="VND", exchange_rate="0.00004")
+    assert worthless.status_code == 422
+    # The organisation's own currency needs no rate and is stored as a plain entry.
+    own = entry(split, currency="USD", post=True).json()
+    assert (own["currency"], own["exchange_rate"], own["lines"][0]["foreign_debit"]) == (
+        None,
+        None,
+        "0.0000",
+    )
+
+    # A draft may be out of balance; it cannot be posted until its own currency balances.
+    uneven = [
+        {"account_id": codes["1010"], "debit": "10.00"},
+        {"account_id": codes["4000"], "credit": "9.00"},
+    ]
+    draft = entry(uneven, currency="EUR", exchange_rate="1.1")
+    assert draft.status_code == 201
+    refused = client.post(f"{ENTRIES}/{draft.json()['id']}/post", headers=ada.headers)
+    assert refused.status_code == 422
+    assert "EUR 10.00" in refused.json()["detail"]
+    fixed = client.put(
+        f"{ENTRIES}/{draft.json()['id']}",
+        json={
+            "entry_date": str(TODAY),
+            "description": "Now in the organisation's currency",
+            "lines": [
+                {"account_id": codes["1010"], "debit": "10.00"},
+                {"account_id": codes["4000"], "credit": "10.00"},
+            ],
+        },
+        headers=ada.headers,
+    ).json()
+    assert (fixed["currency"], fixed["lines"][0]["debit"]) == (None, "10.0000")

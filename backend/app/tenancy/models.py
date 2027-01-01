@@ -1,9 +1,10 @@
 import enum
+from datetime import datetime
 
 from sqlalchemy import Enum, ForeignKey, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.core.db import Base, BigId, IdMixin, TimestampMixin
+from app.core.db import Base, BigId, IdMixin, TimestampMixin, UtcDateTime, utcnow
 
 
 class Role(enum.StrEnum):
@@ -54,3 +55,29 @@ class Membership(IdMixin, TimestampMixin, Base):
     role: Mapped[Role] = mapped_column(
         Enum(Role, native_enum=False, length=20, values_callable=lambda e: [m.value for m in e])
     )
+
+
+class Invitation(IdMixin, Base):
+    """An invitation, sent by email, to join an organisation with a role.
+
+    Like `Membership` this is a platform table: it is read before the invited person is a
+    member, so no tenant context exists yet. Only a hash of the link's token is stored.
+    """
+
+    __tablename__ = "invitations"
+
+    tenant_id: Mapped[int] = mapped_column(
+        BigId, ForeignKey("tenants.id", ondelete="CASCADE"), index=True
+    )
+    email: Mapped[str] = mapped_column(String(320))
+    role: Mapped[Role] = mapped_column(
+        Enum(Role, native_enum=False, length=20, values_callable=lambda e: [m.value for m in e])
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    invited_by_id: Mapped[int | None] = mapped_column(
+        BigId, ForeignKey("users.id", ondelete="SET NULL")
+    )
+    expires_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    accepted_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+    revoked_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow)

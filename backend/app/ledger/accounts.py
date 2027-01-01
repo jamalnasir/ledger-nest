@@ -5,7 +5,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.ledger.common import Actor, audit
-from app.ledger.defaults import DEFAULT_ACCOUNTS
+from app.ledger.defaults import DEFAULT_ACCOUNTS, DEFAULT_CASH_FLOW
 from app.ledger.models import Account, JournalLine
 from app.ledger.schemas import AccountCreateIn, AccountOut, AccountUpdateIn
 
@@ -18,6 +18,7 @@ def to_account_out(account: Account) -> AccountOut:
         type=account.type,
         parent_id=account.parent_id,
         is_active=account.is_active,
+        cash_flow=account.cash_flow,
     )
 
 
@@ -42,7 +43,8 @@ def create_default_accounts(session: Session) -> int:
             status.HTTP_409_CONFLICT, "This organisation already has a chart of accounts"
         )
     session.add_all(
-        Account(code=code, name=name, type=type_) for code, name, type_ in DEFAULT_ACCOUNTS
+        Account(code=code, name=name, type=type_, cash_flow=DEFAULT_CASH_FLOW.get(code))
+        for code, name, type_ in DEFAULT_ACCOUNTS
     )
     session.flush()
     return len(DEFAULT_ACCOUNTS)
@@ -93,7 +95,7 @@ def _check_parent(session: Session, account: Account, parent_id: int) -> None:
 
 def create_account(session: Session, actor: Actor, body: AccountCreateIn) -> Account:
     _check_code_is_free(session, body.code)
-    account = Account(code=body.code, name=body.name, type=body.type)
+    account = Account(code=body.code, name=body.name, type=body.type, cash_flow=body.cash_flow)
     if body.parent_id is not None:
         _check_parent(session, account, body.parent_id)
         account.parent_id = body.parent_id
@@ -130,6 +132,9 @@ def update_account(
     if body.is_active != account.is_active:
         changes["is_active"] = {"from": account.is_active, "to": body.is_active}
         account.is_active = body.is_active
+    if body.cash_flow != account.cash_flow:
+        changes["cash_flow"] = {"from": account.cash_flow, "to": body.cash_flow}
+        account.cash_flow = body.cash_flow
     if changes:
         audit(session, actor, "account.updated", "account", account.id, changes)
     return account

@@ -1,4 +1,4 @@
-"""Sales invoices: drafts, posting to the ledger and voiding."""
+"""Sales invoices and credit notes: drafts, posting to the ledger, voiding and credit."""
 
 from collections.abc import Iterable
 from datetime import date, timedelta
@@ -8,23 +8,30 @@ from fastapi import HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.db import utcnow_seconds
+from app.core.mail import Attachment, Email
 from app.ledger import journals
 from app.ledger.common import Actor, audit
 from app.ledger.documents import document_label, round_money, tenant_money_places
 from app.ledger.models import Account, AccountType, JournalEntry, JournalLine
 from app.sales.customers import get_customer
 from app.sales.models import (
+    CreditAllocation,
     Customer,
     CustomerPayment,
     Invoice,
+    InvoiceKind,
     InvoiceLine,
     InvoiceStatus,
     PaymentAllocation,
     PaymentStatus,
     TaxRate,
 )
+from app.sales.pdf import document_number, invoice_pdf
 from app.sales.schemas import (
+    InvoiceCreateIn,
+    InvoiceCreditOut,
     InvoiceIn,
     InvoiceLineIn,
     InvoiceLineOut,
@@ -33,13 +40,28 @@ from app.sales.schemas import (
     InvoiceSummaryOut,
 )
 from app.sales.settings import receivable_account
+from app.tenancy.models import Tenant
 
-INVOICE_SEQUENCE = "invoice"
 SOURCE_TYPE = "invoice"
+ZERO = Decimal(0)
+# For each kind: the number sequence, the prefix of the number, and what to call it.
+KINDS: dict[InvoiceKind, tuple[str, str, str]] = {
+    InvoiceKind.INVOICE: ("invoice", "INV", "invoice"),
+    InvoiceKind.CREDIT_NOTE: ("credit_note", "CN", "credit note"),
+}
 
 
 def invoice_label(invoice: Invoice) -> str:
-    return document_label("INV", invoice.number)
+    return document_label(KINDS[invoice.kind][1], invoice.number)
+
+
+def _noun(invoice: Invoice) -> str:
+    return KINDS[invoice.kind][2]
+
+
+def _increases_control_account(invoice: Invoice) -> bool:
+    """Whether posting adds to what is owed: an invoice does, a credit note takes away."""
+    return invoice.kind is InvoiceKind.INVOICE
 
 
 def get_invoice(session: Session, invoice_id: int, *, lock: bool = False) -> Invoice:
@@ -52,12 +74,15 @@ def get_invoice(session: Session, invoice_id: int, *, lock: bool = False) -> Inv
     return invoice
 
 
+# --- What has been settled -----------------------------------------------------------
+
+
 def paid_amounts(
     session: Session, invoice_ids: Iterable[int] | None = None, *, as_of: date | None = None
 ) -> dict[int, Decimal]:
     """What has been paid on each invoice, from payments that are not void.
 
-    With `as_of`, only payments dated on or before that day count.
+    With `as_of`, only money put against the invoice on or before that day counts.
     """
     statement = (
         select(PaymentAllocation.invoice_id, func.sum(PaymentAllocation.amount))
@@ -71,8 +96,75 @@ def paid_amounts(
             return {}
         statement = statement.where(PaymentAllocation.invoice_id.in_(ids))
     if as_of is not None:
-        statement = statement.where(CustomerPayment.payment_date <= as_of)
+        statement = statement.where(PaymentAllocation.allocated_on <= as_of)
     return {invoice_id: amount for invoice_id, amount in session.execute(statement)}
+
+
+def credited_amounts(
+    session: Session,
+    invoice_ids: Iterable[int] | None = None,
+    *,
+    as_of: date | None = None,
+    by_credit_note: bool = False,
+) -> dict[int, Decimal]:
+    """Credit applied: to each invoice, or with `by_credit_note` from each credit note.
+
+    A credit note with credit applied cannot be voided, so every allocation counts.
+    """
+    column = CreditAllocation.credit_note_id if by_credit_note else CreditAllocation.invoice_id
+    statement = select(column, func.sum(CreditAllocation.amount)).group_by(column)
+    if invoice_ids is not None:
+        ids = list(invoice_ids)
+        if not ids:
+            return {}
+        statement = statement.where(column.in_(ids))
+    if as_of is not None:
+        statement = statement.where(CreditAllocation.allocated_on <= as_of)
+    return {document_id: amount for document_id, amount in session.execute(statement)}
+
+
+def check_allocations(
+    session: Session, customer: Customer, wanted: dict[int, Decimal], available: Decimal
+) -> dict[int, Invoice]:
+    """Checks that `wanted` (amounts by invoice) can be put against the customer's invoices.
+
+    Locks the invoices, so two payments at once cannot both settle the same balance.
+    """
+    if sum(wanted.values(), ZERO) > available:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, f"Only {available:.2f} is available to put against invoices"
+        )
+    invoices = {
+        invoice.id: invoice
+        for invoice in session.scalars(
+            select(Invoice).where(Invoice.id.in_(wanted)).order_by(Invoice.id).with_for_update()
+        )
+    }
+    paid = paid_amounts(session, wanted)
+    credited = credited_amounts(session, wanted)
+    for invoice_id, amount in wanted.items():
+        invoice = invoices.get(invoice_id)
+        if (
+            invoice is None
+            or invoice.customer_id != customer.id
+            or invoice.kind is not InvoiceKind.INVOICE
+        ):
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                f"One of the invoices does not belong to {customer.name}",
+            )
+        label = invoice_label(invoice)
+        if invoice.status is not InvoiceStatus.POSTED or invoice.receivable_account_id is None:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                f"Invoice {label} is {invoice.status.value}, so it cannot be paid",
+            )
+        owed = invoice.total - paid.get(invoice_id, ZERO) - credited.get(invoice_id, ZERO)
+        if amount > owed:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, f"Invoice {label} has only {owed:.2f} left to pay"
+            )
+    return invoices
 
 
 # --- Drafts --------------------------------------------------------------------------
@@ -107,7 +199,7 @@ def _build_lines(session: Session, lines: list[InvoiceLineIn], places: int) -> l
                     f"Line {number} uses an unknown tax rate",
                 )
         amount = round_money(line.quantity * line.unit_price, places)
-        percent = Decimal(0) if rate is None else rate.rate
+        percent = ZERO if rate is None else rate.rate
         built.append(
             InvoiceLine(
                 line_no=number,
@@ -125,8 +217,8 @@ def _build_lines(session: Session, lines: list[InvoiceLineIn], places: int) -> l
 
 
 def _set_totals(invoice: Invoice) -> None:
-    invoice.subtotal = sum((line.amount for line in invoice.lines), Decimal(0))
-    invoice.tax_total = sum((line.tax_amount for line in invoice.lines), Decimal(0))
+    invoice.subtotal = sum((line.amount for line in invoice.lines), ZERO)
+    invoice.tax_total = sum((line.tax_amount for line in invoice.lines), ZERO)
     invoice.total = invoice.subtotal + invoice.tax_total
 
 
@@ -140,9 +232,12 @@ def _apply(session: Session, actor: Actor, invoice: Invoice, body: InvoiceIn, *,
 
     invoice.customer_id = customer.id
     invoice.invoice_date = body.invoice_date
-    invoice.due_date = body.due_date or body.invoice_date + timedelta(
-        days=customer.payment_terms_days
-    )
+    if invoice.kind is InvoiceKind.INVOICE:
+        invoice.due_date = body.due_date or body.invoice_date + timedelta(
+            days=customer.payment_terms_days
+        )
+    else:
+        invoice.due_date = body.invoice_date  # nothing falls due on a credit note
     invoice.reference = body.reference or None
     invoice.notes = body.notes or None
     if new:
@@ -157,7 +252,8 @@ def _apply(session: Session, actor: Actor, invoice: Invoice, body: InvoiceIn, *,
 
 
 def create_draft(session: Session, actor: Actor, body: InvoiceIn) -> Invoice:
-    invoice = Invoice(created_by_id=actor.user_id)
+    kind = body.kind if isinstance(body, InvoiceCreateIn) else InvoiceKind.INVOICE
+    invoice = Invoice(kind=kind, created_by_id=actor.user_id)
     _apply(session, actor, invoice, body, new=True)
     return invoice
 
@@ -166,7 +262,7 @@ def _require_draft(invoice: Invoice) -> None:
     if invoice.status is not InvoiceStatus.DRAFT:
         raise HTTPException(
             status.HTTP_409_CONFLICT,
-            "Only a draft invoice can be changed or deleted. Void a posted invoice instead.",
+            f"Only a draft {_noun(invoice)} can be changed or deleted. Void a posted one instead.",
         )
 
 
@@ -185,17 +281,18 @@ def delete_draft(session: Session, invoice: Invoice) -> None:
 
 
 def post_invoice(session: Session, actor: Actor, invoice: Invoice) -> Invoice:
-    """Gives a draft the next invoice number and posts its journal entry.
+    """Gives a draft the next number of its kind and posts its journal entry.
 
-    The entry debits accounts receivable with the invoice total, and credits each line's
-    income account and the tax accounts.
+    An invoice debits accounts receivable with its total, and credits each line's income
+    account and the tax accounts. A credit note is the same entry the other way round.
     """
+    noun = _noun(invoice)
     if invoice.status is not InvoiceStatus.DRAFT:
-        raise HTTPException(status.HTTP_409_CONFLICT, "This invoice is already posted")
+        raise HTTPException(status.HTTP_409_CONFLICT, f"This {noun} is already posted")
     if invoice.total <= 0:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
-            "An invoice with a total of zero cannot be posted",
+            f"With a total of zero, this {noun} cannot be posted",
         )
     customer = get_customer(session, invoice.customer_id)
     receivable = receivable_account(session)
@@ -206,35 +303,40 @@ def post_invoice(session: Session, actor: Actor, invoice: Invoice) -> Invoice:
         ).all()
     )
 
-    invoice.number = journals.next_number(session, INVOICE_SEQUENCE)
+    invoice.number = journals.next_number(session, KINDS[invoice.kind][0])
     label = invoice_label(invoice)
 
-    credits: list[tuple[int, str | None, Decimal]] = [
+    amounts: list[tuple[int, str | None, Decimal]] = [
         (line.account_id, line.description, line.amount) for line in invoice.lines if line.amount
     ]
     tax_by_account: dict[int, Decimal] = {}
     for line in invoice.lines:
         if line.tax_amount and line.tax_rate_id is not None:
             account_id = tax_accounts[line.tax_rate_id]
-            tax_by_account[account_id] = (
-                tax_by_account.get(account_id, Decimal(0)) + line.tax_amount
-            )
-    credits += [(account_id, "Tax", amount) for account_id, amount in tax_by_account.items()]
+            tax_by_account[account_id] = tax_by_account.get(account_id, ZERO) + line.tax_amount
+    amounts += [(account_id, "Tax", amount) for account_id, amount in tax_by_account.items()]
 
+    # The control account (receivables) takes the total on one side, the lines the other.
+    control_side, line_side = ("debit", "credit")
+    if not _increases_control_account(invoice):
+        control_side, line_side = line_side, control_side
     entry = JournalEntry(
         entry_date=invoice.invoice_date,
-        description=f"Invoice {label} to {customer.name}"[:500],
+        description=f"{noun.capitalize()} {label} to {customer.name}"[:500],
         reference=invoice.reference,
         source_type=SOURCE_TYPE,
         source_id=invoice.id,
         created_by_id=actor.user_id,
         lines=[
-            JournalLine(line_no=1, account_id=receivable.id, debit=invoice.total),
+            JournalLine(line_no=1, account_id=receivable.id, **{control_side: invoice.total}),
             *(
                 JournalLine(
-                    line_no=number, account_id=account_id, description=description, credit=amount
+                    line_no=number,
+                    account_id=account_id,
+                    description=description,
+                    **{line_side: amount},
                 )
-                for number, (account_id, description, amount) in enumerate(credits, start=2)
+                for number, (account_id, description, amount) in enumerate(amounts, start=2)
             ),
         ],
     )
@@ -250,7 +352,7 @@ def post_invoice(session: Session, actor: Actor, invoice: Invoice) -> Invoice:
     audit(
         session,
         actor,
-        "invoice.posted",
+        f"{invoice.kind.value}.posted",
         "invoice",
         invoice.id,
         {
@@ -264,24 +366,31 @@ def post_invoice(session: Session, actor: Actor, invoice: Invoice) -> Invoice:
 
 
 def void_invoice(session: Session, actor: Actor, invoice: Invoice, on: date) -> Invoice:
-    """Cancels a posted invoice by reversing its journal entry. The number is not reused."""
+    """Cancels a posted document by reversing its journal entry. The number is not reused."""
+    noun = _noun(invoice)
     if invoice.status is not InvoiceStatus.POSTED or invoice.journal_entry_id is None:
-        raise HTTPException(status.HTTP_409_CONFLICT, "Only a posted invoice can be voided")
-    if paid_amounts(session, [invoice.id]):
+        raise HTTPException(status.HTTP_409_CONFLICT, f"Only a posted {noun} can be voided")
+    if invoice.kind is InvoiceKind.CREDIT_NOTE:
+        if credited_amounts(session, [invoice.id], by_credit_note=True):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                "This credit note is applied to invoices. Take it off those invoices first.",
+            )
+    elif paid_amounts(session, [invoice.id]) or credited_amounts(session, [invoice.id]):
         raise HTTPException(
             status.HTTP_409_CONFLICT,
-            "This invoice has payments against it. Void those payments first.",
+            "This invoice has payments or credit against it. Remove those first.",
         )
     label = invoice_label(invoice)
     entry = journals.get_entry(session, invoice.journal_entry_id, lock=True)
-    journals.reverse_entry(session, actor, entry, on, f"Void of invoice {label}", document=True)
+    journals.reverse_entry(session, actor, entry, on, f"Void of {noun} {label}", document=True)
     invoice.status = InvoiceStatus.VOID
     invoice.voided_at = utcnow_seconds()
     session.flush()
     audit(
         session,
         actor,
-        "invoice.voided",
+        f"{invoice.kind.value}.voided",
         "invoice",
         invoice.id,
         {"number": label, "total": f"{invoice.total:.4f}", "entry_date": str(on)},
@@ -289,13 +398,97 @@ def void_invoice(session: Session, actor: Actor, invoice: Invoice, on: date) -> 
     return invoice
 
 
+# --- Applying a credit note ----------------------------------------------------------
+
+
+def _require_posted_credit_note(credit_note: Invoice) -> None:
+    if credit_note.kind is not InvoiceKind.CREDIT_NOTE:
+        raise HTTPException(status.HTTP_409_CONFLICT, "This is not a credit note")
+    if credit_note.status is not InvoiceStatus.POSTED:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Only a posted credit note can be applied")
+
+
+def apply_credit(
+    session: Session, actor: Actor, credit_note: Invoice, wanted: dict[int, Decimal], on: date
+) -> None:
+    """Puts some or all of a credit note against the customer's invoices.
+
+    Nothing is posted to the ledger: both documents are already in accounts receivable.
+    """
+    _require_posted_credit_note(credit_note)
+    customer = get_customer(session, credit_note.customer_id)
+    applied = credited_amounts(session, [credit_note.id], by_credit_note=True)
+    remaining = credit_note.total - applied.get(credit_note.id, ZERO)
+    invoices = check_allocations(session, customer, wanted, remaining)
+    existing = {
+        allocation.invoice_id: allocation
+        for allocation in session.scalars(
+            select(CreditAllocation).where(CreditAllocation.credit_note_id == credit_note.id)
+        )
+    }
+    for invoice_id, amount in wanted.items():
+        if invoice_id in existing:
+            existing[invoice_id].amount += amount
+        else:
+            session.add(
+                CreditAllocation(
+                    credit_note_id=credit_note.id,
+                    invoice_id=invoice_id,
+                    amount=amount,
+                    allocated_on=max(on, credit_note.invoice_date),
+                )
+            )
+    session.flush()
+    audit(
+        session,
+        actor,
+        "credit_note.applied",
+        "invoice",
+        credit_note.id,
+        {
+            "number": invoice_label(credit_note),
+            "invoices": {invoice_label(invoices[i]): f"{a:.4f}" for i, a in wanted.items()},
+        },
+    )
+
+
+def unapply_credit(session: Session, actor: Actor, credit_note: Invoice, invoice_id: int) -> None:
+    """Takes a credit note off one invoice, which is owed again."""
+    _require_posted_credit_note(credit_note)
+    allocation = session.scalar(
+        select(CreditAllocation).where(
+            CreditAllocation.credit_note_id == credit_note.id,
+            CreditAllocation.invoice_id == invoice_id,
+        )
+    )
+    if allocation is None:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "This credit note is not applied to that invoice"
+        )
+    audit(
+        session,
+        actor,
+        "credit_note.unapplied",
+        "invoice",
+        credit_note.id,
+        {
+            "number": invoice_label(credit_note),
+            "invoice_id": invoice_id,
+            "amount": f"{allocation.amount:.4f}",
+        },
+    )
+    session.delete(allocation)
+    session.flush()
+
+
 # --- Reading -------------------------------------------------------------------------
 
 
-def _summary_fields(invoice: Invoice, customer_name: str, paid: Decimal) -> dict:  # type: ignore[type-arg]
-    owed = invoice.total - paid if invoice.status is InvoiceStatus.POSTED else Decimal(0)
+def _summary_fields(invoice: Invoice, customer_name: str, paid: Decimal, credited: Decimal) -> dict:  # type: ignore[type-arg]
+    open_amount = invoice.total - paid - credited
     return {
         "id": invoice.id,
+        "kind": invoice.kind,
         "number": invoice.number,
         "status": invoice.status,
         "customer_id": invoice.customer_id,
@@ -307,7 +500,8 @@ def _summary_fields(invoice: Invoice, customer_name: str, paid: Decimal) -> dict
         "tax_total": invoice.tax_total,
         "total": invoice.total,
         "amount_paid": paid,
-        "balance": owed,
+        "amount_credited": credited,
+        "balance": open_amount if invoice.status is InvoiceStatus.POSTED else ZERO,
     }
 
 
@@ -320,12 +514,42 @@ def _customer_names(session: Session, customer_ids: set[int]) -> dict[int, str]:
 
 def to_summaries(session: Session, invoices: list[Invoice]) -> list[InvoiceSummaryOut]:
     names = _customer_names(session, {invoice.customer_id for invoice in invoices})
-    paid = paid_amounts(session, [invoice.id for invoice in invoices])
+    ids = [invoice.id for invoice in invoices]
+    paid = paid_amounts(session, ids)
+    credited = credited_amounts(session, ids)
+    applied = credited_amounts(session, ids, by_credit_note=True)
     return [
         InvoiceSummaryOut(
-            **_summary_fields(invoice, names[invoice.customer_id], paid.get(invoice.id, Decimal(0)))
+            **_summary_fields(
+                invoice,
+                names[invoice.customer_id],
+                paid.get(invoice.id, ZERO),
+                (credited if invoice.kind is InvoiceKind.INVOICE else applied).get(
+                    invoice.id, ZERO
+                ),
+            )
         )
         for invoice in invoices
+    ]
+
+
+def _credits(session: Session, invoice: Invoice) -> list[InvoiceCreditOut]:
+    """For an invoice, the credit notes applied to it; for a credit note, its invoices."""
+    if invoice.kind is InvoiceKind.INVOICE:
+        mine, other = CreditAllocation.invoice_id, CreditAllocation.credit_note_id
+    else:
+        mine, other = CreditAllocation.credit_note_id, CreditAllocation.invoice_id
+    rows = session.execute(
+        select(Invoice.id, Invoice.number, CreditAllocation.allocated_on, CreditAllocation.amount)
+        .join(CreditAllocation, other == Invoice.id)
+        .where(mine == invoice.id)
+        .order_by(CreditAllocation.allocated_on, CreditAllocation.id)
+    ).all()
+    return [
+        InvoiceCreditOut(
+            invoice_id=row.id, number=row.number, allocated_on=row.allocated_on, amount=row.amount
+        )
+        for row in rows
     ]
 
 
@@ -345,14 +569,20 @@ def to_invoice_out(session: Session, invoice: Invoice) -> InvoiceOut:
         )
         .order_by(CustomerPayment.payment_date, CustomerPayment.id)
     ).all()
-    paid = sum((row.amount for row in payments), Decimal(0))
+    credits = _credits(session, invoice)
     return InvoiceOut(
-        **_summary_fields(invoice, customer.name, paid),
+        **_summary_fields(
+            invoice,
+            customer.name,
+            sum((row.amount for row in payments), ZERO),
+            sum((credit.amount for credit in credits), ZERO),
+        ),
         notes=invoice.notes,
         journal_entry_id=invoice.journal_entry_id,
         created_at=invoice.created_at,
         posted_at=invoice.posted_at,
         voided_at=invoice.voided_at,
+        sent_at=invoice.sent_at,
         lines=[
             InvoiceLineOut(
                 id=line.id,
@@ -377,19 +607,23 @@ def to_invoice_out(session: Session, invoice: Invoice) -> InvoiceOut:
             )
             for row in payments
         ],
+        credits=credits,
     )
 
 
 def list_invoices(
     session: Session,
     *,
+    kind: InvoiceKind | None,
     invoice_status: InvoiceStatus | None,
     customer_id: int | None,
     limit: int,
     offset: int,
 ) -> tuple[list[InvoiceSummaryOut], int]:
-    """Invoices newest first, with the number of invoices that match in total."""
+    """Documents newest first, with the number that match in total."""
     filters = []
+    if kind is not None:
+        filters.append(Invoice.kind == kind)
     if invoice_status is not None:
         filters.append(Invoice.status == invoice_status)
     if customer_id is not None:
@@ -406,10 +640,86 @@ def list_invoices(
 
 
 def open_invoices(session: Session, customer_id: int) -> list[InvoiceSummaryOut]:
-    """A customer's posted invoices that are not fully paid, the oldest due date first."""
+    """A customer's posted invoices that are not fully settled, the oldest due date first."""
     invoices = session.scalars(
         select(Invoice)
-        .where(Invoice.customer_id == customer_id, Invoice.status == InvoiceStatus.POSTED)
+        .where(
+            Invoice.customer_id == customer_id,
+            Invoice.kind == InvoiceKind.INVOICE,
+            Invoice.status == InvoiceStatus.POSTED,
+        )
         .order_by(Invoice.due_date, Invoice.id)
     ).all()
     return [s for s in to_summaries(session, list(invoices)) if s.balance > 0]
+
+
+# --- PDF and email -------------------------------------------------------------------
+
+
+def render_pdf(session: Session, actor: Actor, invoice: Invoice) -> tuple[str, bytes]:
+    """The document as a PDF file: its file name and its bytes."""
+    tenant = session.get(Tenant, actor.tenant_id)
+    customer = get_customer(session, invoice.customer_id)
+    out = to_invoice_out(session, invoice)
+    content = invoice_pdf(
+        out, customer, tenant.name if tenant else "", tenant.base_currency if tenant else "USD"
+    )
+    return f"{document_number(out)}.pdf", content
+
+
+def prepare_email(
+    session: Session, actor: Actor, invoice: Invoice, to: str | None, message: str | None
+) -> Email:
+    """Builds the email that sends a posted invoice or credit note to the customer.
+
+    Marks the document as sent, if the server sends email. The caller commits, then hands
+    the email to `mail.send`.
+    """
+    noun = _noun(invoice)
+    if invoice.status is not InvoiceStatus.POSTED:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, f"Only a posted {noun} can be sent. Post it first."
+        )
+    customer = get_customer(session, invoice.customer_id)
+    recipient = to or customer.email
+    if not recipient:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"{customer.name} has no email address. Add one, or enter an address to send to.",
+        )
+    tenant = session.get(Tenant, actor.tenant_id)
+    organisation = tenant.name if tenant else "us"
+    currency = tenant.base_currency if tenant else ""
+    filename, content = render_pdf(session, actor, invoice)
+    label = invoice_label(invoice)
+    paragraphs = [f"Hello {customer.name},"]
+    if message:
+        paragraphs.append(message)
+    if invoice.kind is InvoiceKind.INVOICE:
+        paragraphs.append(
+            f"Please find attached invoice {label} for {currency} {invoice.total:,.2f}, "
+            f"due on {invoice.due_date:%d %B %Y}."
+        )
+    else:
+        paragraphs.append(
+            f"Please find attached credit note {label} for {currency} {invoice.total:,.2f}."
+        )
+    paragraphs.append(f"Thank you,\n{organisation}")
+    # With MAIL_BACKEND=log nothing leaves the server, so the document is not marked sent.
+    if get_settings().mail_backend != "log":
+        invoice.sent_at = utcnow_seconds()
+        session.flush()
+        audit(
+            session,
+            actor,
+            f"{invoice.kind.value}.sent",
+            "invoice",
+            invoice.id,
+            {"number": label, "to": recipient},
+        )
+    return Email(
+        to=recipient,
+        subject=f"{noun.capitalize()} {label} from {organisation}",
+        body="\n\n".join(paragraphs) + "\n",
+        attachments=(Attachment(filename, content),),
+    )

@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { apiFetch } from '../../api/client.ts'
-import type { Customer, InvoiceSummary, TaxRate } from '../../api/sales-types.ts'
+import type { Customer, InvoiceKind, InvoiceSummary, TaxRate } from '../../api/sales-types.ts'
 import { todayIso } from '../../utils/dates.ts'
 import { toUnits } from '../../utils/decimal.ts'
 import { useOrganisation } from '../auth/auth-context.ts'
@@ -49,8 +49,13 @@ function documentLabel(prefix: string, number: number | null): string {
   return number === null ? 'Draft' : `${prefix}-${String(number).padStart(4, '0')}`
 }
 
-export function invoiceLabel(invoice: { number: number | null }): string {
-  return documentLabel('INV', invoice.number)
+export function invoiceLabel(invoice: { number: number | null; kind?: InvoiceKind }): string {
+  return documentLabel(invoice.kind === 'credit_note' ? 'CN' : 'INV', invoice.number)
+}
+
+/** "invoice" or "credit note", for headings and messages. */
+export function kindName(kind: InvoiceKind): string {
+  return kind === 'credit_note' ? 'credit note' : 'invoice'
 }
 
 export function paymentLabel(payment: { number: number | null }): string {
@@ -66,6 +71,11 @@ export function percentLabel(rate: string): string {
 export function invoiceState(invoice: InvoiceSummary): { label: string; color: string } {
   if (invoice.status === 'draft') return { label: 'draft', color: 'gray' }
   if (invoice.status === 'void') return { label: 'void', color: 'red' }
+  if (invoice.kind === 'credit_note') {
+    return toUnits(invoice.balance) === 0n
+      ? { label: 'applied', color: 'green' }
+      : { label: 'credit open', color: 'blue' }
+  }
   if (toUnits(invoice.balance) === 0n) return { label: 'paid', color: 'green' }
   if (invoice.due_date < todayIso()) return { label: 'overdue', color: 'red' }
   if (toUnits(invoice.amount_paid) > 0n) return { label: 'part paid', color: 'yellow' }

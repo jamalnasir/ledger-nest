@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.ledger.common import Actor, audit
 from app.purchases.models import (
     Bill,
+    BillKind,
     BillStatus,
     PaymentStatus,
     Vendor,
@@ -28,18 +29,19 @@ def get_vendor(session: Session, vendor_id: int, *, lock: bool = False) -> Vendo
 
 
 def balances(session: Session) -> dict[int, Decimal]:
-    """What is owed to each vendor: posted bills less the payments recorded against them.
+    """What is owed to each vendor: posted bills, less vendor credits and payments.
 
-    Every payment is shared out in full over bills, so its amount is what it paid.
+    It is negative when there is more credit with the vendor than open bills.
     """
-    owed: dict[int, Decimal] = {
-        vendor_id: amount
-        for vendor_id, amount in session.execute(
-            select(Bill.vendor_id, func.sum(Bill.total))
-            .where(Bill.status == BillStatus.POSTED)
-            .group_by(Bill.vendor_id)
-        )
-    }
+    owed: dict[int, Decimal] = {}
+    totals = session.execute(
+        select(Bill.vendor_id, Bill.kind, func.sum(Bill.total))
+        .where(Bill.status == BillStatus.POSTED)
+        .group_by(Bill.vendor_id, Bill.kind)
+    )
+    for vendor_id, kind, amount in totals:
+        sign = 1 if kind is BillKind.BILL else -1
+        owed[vendor_id] = owed.get(vendor_id, Decimal(0)) + sign * amount
     paid = session.execute(
         select(VendorPayment.vendor_id, func.sum(VendorPayment.amount))
         .where(VendorPayment.status == PaymentStatus.POSTED)

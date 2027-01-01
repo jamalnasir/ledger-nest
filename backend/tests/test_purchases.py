@@ -160,7 +160,7 @@ def test_purchase_settings(client: TestClient) -> None:
 
     bill = _bill(client, ada, _vendor(client, ada))
     entry = client.get(f"{ENTRIES}/{bill['journal_entry_id']}", headers=ada.headers).json()
-    assert entry["lines"][-1]["account_code"] == "2200"
+    assert entry["lines"][0]["account_code"] == "2200"
 
 
 # --- Bills ------------------------------------------------------------------------
@@ -243,9 +243,9 @@ def test_posting_an_bill_posts_a_journal_entry(client: TestClient) -> None:
     assert entry["description"] == "Bill BILL-0001 from Globex"
     assert (entry["source_type"], entry["source_id"]) == ("bill", bill["id"])
     assert [(row["account_code"], row["debit"], row["credit"]) for row in entry["lines"]] == [
+        ("2000", "0.0000", "220.0000"),
         ("6300", "200.0000", "0.0000"),
         ("2100", "20.0000", "0.0000"),
-        ("2000", "0.0000", "220.0000"),
     ]
     # Tax on a bill can be claimed back, so it is a debit on the tax account.
     assert _balances(client, ada) == {"2000": "-220.0000", "2100": "20.0000", "6300": "200.0000"}
@@ -342,8 +342,8 @@ def test_payment_rules(client: TestClient) -> None:
     too_much = _pay(client, ada, globex, {bill["id"]: "100.01"})
     assert too_much.status_code == 409
     assert "100.00 left to pay" in too_much.json()["detail"]
-    # The amounts against bills must add up to the payment.
-    assert _pay(client, ada, globex, {bill["id"]: "60"}, amount="100").status_code == 422
+    # The amounts against bills cannot add up to more than the payment.
+    assert _pay(client, ada, globex, {bill["id"]: "60"}, amount="50").status_code == 422
     assert _pay(client, ada, globex, {other["id"]: "10"}).status_code == 422
     assert _pay(client, ada, globex, {draft["id"]: "10"}).status_code == 409
     into_income = _pay(client, ada, globex, {bill["id"]: "10"}, payment_account_id=codes["4000"])
@@ -404,6 +404,69 @@ def test_voiding_a_payment_and_an_bill(client: TestClient) -> None:
     entries = client.get(ENTRIES, headers=ada.headers).json()["items"]
     voids = [e["description"] for e in entries if e["reverses_id"] is not None]
     assert sorted(voids) == ["Void of bill BILL-0001", "Void of payment VPAY-0001"]
+
+
+# --- Vendor credits and prepayments --------------------------------------------------
+
+
+def _apply(client: TestClient, account: Account, path: str, allocations: dict[int, str]) -> Any:
+    body = {"allocations": [{"bill_id": i, "amount": a} for i, a in allocations.items()]}
+    return client.post(f"{path}/apply", json=body, headers=account.headers)
+
+
+def test_vendor_credits(client: TestClient) -> None:
+    ada = register(client, "ada@example.com")
+    globex = _vendor(client, ada)
+    bill = _bill(client, ada, globex, "100")
+    credit = _bill(client, ada, globex, "30", kind="vendor_credit")
+    assert (credit["kind"], credit["number"], credit["balance"]) == ("vendor_credit", 1, "30.0000")
+
+    entry = client.get(f"{ENTRIES}/{credit['journal_entry_id']}", headers=ada.headers).json()
+    assert entry["description"] == "Vendor credit VC-0001 from Globex"
+    assert [(row["account_code"], row["debit"], row["credit"]) for row in entry["lines"]] == [
+        ("2000", "30.0000", "0.0000"),
+        ("6300", "0.0000", "30.0000"),
+    ]
+    assert _balances(client, ada) == {"2000": "-70.0000", "6300": "70.0000"}
+    assert client.get(VENDORS, headers=ada.headers).json()[0]["balance"] == "70.0000"
+
+    credit_path, bill_path = f"{BILLS}/{credit['id']}", f"{BILLS}/{bill['id']}"
+    assert _apply(client, ada, credit_path, {bill["id"]: "30.01"}).status_code == 409
+    applied = _apply(client, ada, credit_path, {bill["id"]: "30"})
+    assert (applied.status_code, applied.json()["balance"]) == (200, "0.0000")
+    settled = client.get(bill_path, headers=ada.headers).json()
+    assert (settled["amount_credited"], settled["balance"]) == ("30.0000", "70.0000")
+    void = {"entry_date": MARCH_10}
+    assert client.post(f"{credit_path}/void", json=void, headers=ada.headers).status_code == 409
+    assert client.post(f"{bill_path}/void", json=void, headers=ada.headers).status_code == 409
+
+    removed = client.post(
+        f"{credit_path}/unapply", json={"bill_id": bill["id"]}, headers=ada.headers
+    )
+    assert (removed.status_code, removed.json()["balance"]) == (200, "30.0000")
+    assert client.post(f"{credit_path}/void", json=void, headers=ada.headers).status_code == 200
+    assert _balances(client, ada) == {"2000": "-100.0000", "6300": "100.0000"}
+
+
+def test_prepayments_to_vendors(client: TestClient) -> None:
+    ada = register(client, "ada@example.com")
+    globex = _vendor(client, ada)
+    # 150 is paid before any bill arrives.
+    payment = _pay(client, ada, globex, {}, amount="150").json()
+    assert payment["unallocated"] == "150.0000"
+    assert _balances(client, ada) == {"1010": "-150.0000", "2000": "150.0000"}
+    assert client.get(VENDORS, headers=ada.headers).json()[0]["balance"] == "-150.0000"
+
+    bill = _bill(client, ada, globex, "100")
+    path = f"{PAYMENTS}/{payment['id']}"
+    assert _apply(client, ada, path, {bill["id"]: "100.01"}).status_code == 409
+    applied = _apply(client, ada, path, {bill["id"]: "100"})
+    assert (applied.status_code, applied.json()["unallocated"]) == (200, "50.0000")
+    assert client.get(f"{BILLS}/{bill['id']}", headers=ada.headers).json()["balance"] == "0.0000"
+
+    report = client.get(AGED, params={"as_of": f"{YEAR}-12-31"}, headers=ada.headers).json()
+    assert [(r["credit"], r["total"]) for r in report["rows"]] == [("50.0000", "-50.0000")]
+    assert _balances(client, ada)["2000"] == "50.0000"
 
 
 # --- Aged payables ----------------------------------------------------------------

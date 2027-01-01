@@ -11,6 +11,8 @@ export interface User {
   id: number
   email: string
   full_name: string
+  /** Whether the person has opened a link sent to this address. */
+  email_verified: boolean
 }
 
 export interface Organisation {
@@ -62,4 +64,26 @@ export interface AuditEntry {
 export interface AuditPage {
   items: AuditEntry[]
   next_before_id: number | null
+}
+
+export interface Invitation {
+  id: number
+  email: string
+  role: Role
+  expires_at: string
+  created_at: string
+}
+
+export interface InvitationCreated extends Invitation {
+  /** The link that was emailed; shown once so it can also be passed on by hand. */
+  accept_url: string
+  /** False when the server only writes emails to its log. */
+  delivery_configured: boolean
+}
+
+export interface InvitationInfo {
+  organisation_name: string
+  email: string
+  role: Role
+  account_exists: boolean
 }

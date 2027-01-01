@@ -22,6 +22,7 @@ import { apiFetch } from '../../api/client.ts'
 import type { JournalEntry, LedgerAccount } from '../../api/ledger-types.ts'
 import { roleAtLeast } from '../../api/types.ts'
 import { FormError } from '../../components/FormError.tsx'
+import { CURRENCIES } from '../../utils/currencies.ts'
 import { todayIso } from '../../utils/dates.ts'
 import { fromUnits, isAmount, toUnits } from '../../utils/decimal.ts'
 import { formatMoney } from '../../utils/money.ts'
@@ -45,31 +46,51 @@ const lineSchema = z
     path: ['debit'],
   })
 
-const schema = z.object({
-  entry_date: z.string().min(1, 'Choose a date'),
-  description: z.string().trim().min(1, 'Describe the entry').max(500),
-  reference: z.string().trim().max(100),
-  lines: z.array(lineSchema).min(1),
-})
+const schema = z
+  .object({
+    entry_date: z.string().min(1, 'Choose a date'),
+    description: z.string().trim().min(1, 'Describe the entry').max(500),
+    reference: z.string().trim().max(100),
+    // Empty: the organisation's own currency.
+    currency: z.string(),
+    exchange_rate: z.string().trim(),
+    lines: z.array(lineSchema).min(1),
+  })
+  .refine(
+    (values) =>
+      values.currency === '' ||
+      (/^\d{1,10}(\.\d{1,8})?$/.test(values.exchange_rate) && Number(values.exchange_rate) > 0),
+    { message: 'Enter the rate, such as 1.0837', path: ['exchange_rate'] },
+  )
 
 type FormValues = z.infer<typeof schema>
 
 const BLANK_LINE = { account_id: '', description: '', debit: '', credit: '' }
+const BLANK = { currency: '', exchange_rate: '' }
 
 function valuesFrom(entry: JournalEntry | undefined): FormValues {
   if (!entry) {
-    return { entry_date: todayIso(), description: '', reference: '', lines: [BLANK_LINE, BLANK_LINE] }
+    return {
+      entry_date: todayIso(),
+      description: '',
+      reference: '',
+      ...BLANK,
+      lines: [BLANK_LINE, BLANK_LINE],
+    }
   }
   const shown = (value: string) => (toUnits(value) === 0n ? '' : fromUnits(toUnits(value)))
   return {
     entry_date: entry.entry_date,
     description: entry.description,
     reference: entry.reference ?? '',
+    currency: entry.currency ?? '',
+    exchange_rate: entry.exchange_rate ?? '',
+    // An entry in a foreign currency is edited in that currency.
     lines: entry.lines.map((line) => ({
       account_id: String(line.account_id),
       description: line.description ?? '',
-      debit: shown(line.debit),
-      credit: shown(line.credit),
+      debit: shown(entry.currency ? line.foreign_debit : line.debit),
+      credit: shown(entry.currency ? line.foreign_credit : line.credit),
     })),
   }
 }
@@ -117,6 +138,9 @@ function EntryForm({ accounts, entry }: { accounts: LedgerAccount[]; entry?: Jou
   const debit = watched.reduce((sum, line) => sum + toUnits(line.debit ?? ''), 0n)
   const credit = watched.reduce((sum, line) => sum + toUnits(line.credit ?? ''), 0n)
   const balanced = debit === credit && debit > 0n
+  const foreign = useWatch({ control: form.control, name: 'currency' })
+  // The amounts on the form are in this currency.
+  const currency = foreign || organisation.base_currency
 
   const options = [
     { value: '', label: 'Choose an account' },
@@ -132,6 +156,8 @@ function EntryForm({ accounts, entry }: { accounts: LedgerAccount[]; entry?: Jou
         entry_date: values.entry_date,
         description: values.description,
         reference: values.reference || null,
+        currency: values.currency || null,
+        exchange_rate: values.currency ? values.exchange_rate : null,
         lines: values.lines.map((line) => ({
           account_id: Number(line.account_id),
           description: line.description || null,
@@ -183,7 +209,31 @@ function EntryForm({ accounts, entry }: { accounts: LedgerAccount[]; entry?: Jou
             error={errors.reference?.message}
             {...form.register('reference')}
           />
+          <NativeSelect
+            label="Currency"
+            data={[
+              { value: '', label: `${organisation.base_currency} (your currency)` },
+              ...CURRENCIES.filter((code) => code !== organisation.base_currency),
+            ]}
+            {...form.register('currency')}
+          />
+          {foreign !== '' && (
+            <TextInput
+              label="Exchange rate"
+              description={`What 1 ${foreign} is worth in ${organisation.base_currency}`}
+              inputMode="decimal"
+              w={190}
+              error={errors.exchange_rate?.message}
+              {...form.register('exchange_rate')}
+            />
+          )}
         </Group>
+        {foreign !== '' && (
+          <Text c="dimmed" size="sm">
+            Enter the amounts in {foreign}. The entry is also recorded in{' '}
+            {organisation.base_currency} at this rate, which is what reports add up.
+          </Text>
+        )}
 
         <Table.ScrollContainer minWidth={720}>
           <Table verticalSpacing="xs">
@@ -250,10 +300,10 @@ function EntryForm({ accounts, entry }: { accounts: LedgerAccount[]; entry?: Jou
                   </Button>
                 </Table.Td>
                 <Table.Td ta="right" fw={600}>
-                  {formatMoney(fromUnits(debit), organisation.base_currency)}
+                  {formatMoney(fromUnits(debit), currency)}
                 </Table.Td>
                 <Table.Td ta="right" fw={600}>
-                  {formatMoney(fromUnits(credit), organisation.base_currency)}
+                  {formatMoney(fromUnits(credit), currency)}
                 </Table.Td>
                 <Table.Td />
               </Table.Tr>
@@ -268,7 +318,7 @@ function EntryForm({ accounts, entry }: { accounts: LedgerAccount[]; entry?: Jou
               ? 'Enter the amounts. Debits and credits must be equal before the entry can be posted.'
               : `Out of balance by ${formatMoney(
                   fromUnits(debit > credit ? debit - credit : credit - debit),
-                  organisation.base_currency,
+                  currency,
                 )}.`}
         </Text>
 

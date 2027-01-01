@@ -70,17 +70,24 @@ class BillStatus(enum.StrEnum):
     VOID = "void"
 
 
-class Bill(IdMixin, TenantScoped, Base):
-    """A bill from a vendor.
+class BillKind(enum.StrEnum):
+    BILL = "bill"  # we owe the vendor
+    VENDOR_CREDIT = "vendor_credit"  # the vendor owes us: a return, a discount, a correction
 
-    A draft can be edited and deleted. Posting gives it the next bill number and posts a
-    journal entry; after that it cannot be changed. A posted bill with no payments against
-    it can be voided, which reverses its journal entry.
+
+class Bill(IdMixin, TenantScoped, Base):
+    """A bill from a vendor, or a vendor credit, which is a bill the other way round.
+
+    A draft can be edited and deleted. Posting gives it the next number of its kind and
+    posts a journal entry; after that it cannot be changed. A posted bill with nothing
+    paid or credited against it can be voided, which reverses its journal entry. So can a
+    vendor credit that has not been applied to any bill.
     """
 
     __tablename__ = "bills"
     __table_args__ = tenant_table_args(
-        UniqueConstraint("tenant_id", "number"),
+        # Bills and vendor credits are numbered separately.
+        UniqueConstraint("tenant_id", "kind", "number"),
         ForeignKeyConstraint(
             ["tenant_id", "vendor_id"], ["vendors.tenant_id", "vendors.id"], ondelete="RESTRICT"
         ),
@@ -95,6 +102,7 @@ class Bill(IdMixin, TenantScoped, Base):
     )
 
     vendor_id: Mapped[int] = mapped_column(BigId)
+    kind: Mapped[BillKind] = mapped_column(str_enum(BillKind), default=BillKind.BILL)
     # Our own number, given when the bill is posted.
     number: Mapped[int | None] = mapped_column(BigId)
     status: Mapped[BillStatus] = mapped_column(str_enum(BillStatus), default=BillStatus.DRAFT)
@@ -160,10 +168,12 @@ class PaymentStatus(enum.StrEnum):
 
 
 class VendorPayment(IdMixin, TenantScoped, Base):
-    """Money paid to a vendor, shared out over one or more of their bills.
+    """Money paid to a vendor, shared out over their bills.
 
-    A payment is posted to the ledger as it is recorded. It cannot be changed afterwards;
-    voiding it reverses its journal entry and the bills it paid are owed again.
+    Whatever is not shared out stays with the vendor as credit (a prepayment), and can be
+    applied to bills later. A payment is posted to the ledger as it is recorded. Its
+    amount cannot be changed afterwards; voiding it reverses its journal entry and the
+    bills it paid are owed again.
     """
 
     __tablename__ = "vendor_payments"
@@ -232,3 +242,106 @@ class BillAllocation(IdMixin, TenantScoped, Base):
     payment_id: Mapped[int] = mapped_column(BigId)
     bill_id: Mapped[int] = mapped_column(BigId)
     amount: Mapped[Money]
+    # The day the money was put against the bill: the payment date, or later for credit
+    # that was applied afterwards. Reports as of an earlier date leave it out.
+    allocated_on: Mapped[date] = mapped_column(Date)
+
+
+class CreditAllocation(IdMixin, TenantScoped, Base):
+    """The part of a vendor credit that settles one bill."""
+
+    __tablename__ = "vendor_credit_allocations"
+    __table_args__ = tenant_table_args(
+        UniqueConstraint("tenant_id", "vendor_credit_id", "bill_id"),
+        ForeignKeyConstraint(
+            ["tenant_id", "vendor_credit_id"], ["bills.tenant_id", "bills.id"], ondelete="RESTRICT"
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "bill_id"], ["bills.tenant_id", "bills.id"], ondelete="RESTRICT"
+        ),
+        CheckConstraint("amount > 0", name="amount_is_positive"),
+        Index("ix_vendor_credit_allocations_tenant_id_bill_id", "tenant_id", "bill_id"),
+    )
+
+    vendor_credit_id: Mapped[int] = mapped_column(BigId)
+    bill_id: Mapped[int] = mapped_column(BigId)
+    amount: Mapped[Money]
+    allocated_on: Mapped[date] = mapped_column(Date)
+
+
+class OrderStatus(enum.StrEnum):
+    DRAFT = "draft"
+    APPROVED = "approved"  # sent to the vendor; waiting for the goods and the bill
+    CANCELLED = "cancelled"
+
+
+class PurchaseOrder(IdMixin, TenantScoped, Base):
+    """An order placed with a vendor. It posts nothing to the ledger.
+
+    A draft can be edited and deleted. Approving gives it the next order number. When the
+    vendor's bill arrives, the order is turned into a draft bill with the same lines.
+    """
+
+    __tablename__ = "purchase_orders"
+    __table_args__ = tenant_table_args(
+        UniqueConstraint("tenant_id", "number"),
+        ForeignKeyConstraint(
+            ["tenant_id", "vendor_id"], ["vendors.tenant_id", "vendors.id"], ondelete="RESTRICT"
+        ),
+        Index("ix_purchase_orders_tenant_id_vendor_id", "tenant_id", "vendor_id"),
+    )
+
+    vendor_id: Mapped[int] = mapped_column(BigId)
+    number: Mapped[int | None] = mapped_column(BigId)
+    status: Mapped[OrderStatus] = mapped_column(str_enum(OrderStatus), default=OrderStatus.DRAFT)
+    order_date: Mapped[date] = mapped_column(Date)
+    # When the goods or services are expected.
+    expected_date: Mapped[date | None] = mapped_column(Date)
+    reference: Mapped[str | None] = mapped_column(String(100))
+    notes: Mapped[str | None] = mapped_column(String(1000))
+    subtotal: Mapped[Money] = mapped_column(default=Decimal(0))
+    tax_total: Mapped[Money] = mapped_column(default=Decimal(0))
+    total: Mapped[Money] = mapped_column(default=Decimal(0))
+    # The bill made from this order. Not a foreign key: a draft bill can be deleted, and
+    # the order is then open again.
+    bill_id: Mapped[int | None] = mapped_column(BigId)
+    created_by_id: Mapped[int | None] = mapped_column(BigId, ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow_seconds)
+    approved_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+
+    lines: Mapped[list["PurchaseOrderLine"]] = relationship(
+        primaryjoin="PurchaseOrderLine.order_id == PurchaseOrder.id",
+        foreign_keys="PurchaseOrderLine.order_id",
+        order_by="PurchaseOrderLine.line_no",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
+class PurchaseOrderLine(IdMixin, TenantScoped, Base):
+    __tablename__ = "purchase_order_lines"
+    __table_args__ = tenant_table_args(
+        UniqueConstraint("tenant_id", "order_id", "line_no"),
+        ForeignKeyConstraint(
+            ["tenant_id", "order_id"],
+            ["purchase_orders.tenant_id", "purchase_orders.id"],
+            ondelete="CASCADE",
+        ),
+        _account_key("account_id"),
+        ForeignKeyConstraint(
+            ["tenant_id", "tax_rate_id"],
+            ["tax_rates.tenant_id", "tax_rates.id"],
+            ondelete="RESTRICT",
+        ),
+    )
+
+    order_id: Mapped[int] = mapped_column(BigId)
+    line_no: Mapped[int]
+    description: Mapped[str] = mapped_column(String(255))
+    quantity: Mapped[Decimal] = mapped_column(Numeric(19, 4))
+    unit_price: Mapped[Money]
+    account_id: Mapped[int] = mapped_column(BigId)
+    tax_rate_id: Mapped[int | None] = mapped_column(BigId)
+    tax_percent: Mapped[Decimal] = mapped_column(Numeric(7, 4), default=Decimal(0))
+    amount: Mapped[Money]
+    tax_amount: Mapped[Money] = mapped_column(default=Decimal(0))

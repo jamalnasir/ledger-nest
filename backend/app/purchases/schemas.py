@@ -5,7 +5,7 @@ from typing import Annotated, Self
 from pydantic import BaseModel, EmailStr, Field, StringConstraints, model_validator
 
 from app.ledger.schemas import Amount, MoneyOut, Name
-from app.purchases.models import BillStatus, PaymentStatus
+from app.purchases.models import BillKind, BillStatus, PaymentStatus
 
 Reference = Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)]
 Notes = Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)]
@@ -82,6 +82,8 @@ class BillIn(BaseModel):
 
 
 class BillCreateIn(BillIn):
+    # A bill, or a vendor credit. It cannot be changed afterwards.
+    kind: BillKind = BillKind.BILL
     # Post the bill straight away, in the same transaction that creates it.
     post: bool = False
 
@@ -106,6 +108,7 @@ class BillLineOut(BaseModel):
 
 class BillSummaryOut(BaseModel):
     id: int
+    kind: BillKind
     number: int | None
     status: BillStatus
     vendor_id: int
@@ -117,7 +120,11 @@ class BillSummaryOut(BaseModel):
     tax_total: MoneyOut
     total: MoneyOut
     amount_paid: MoneyOut
-    # What is still owed: zero for a draft or a void bill.
+    # For a bill: vendor credits applied to it. For a vendor credit: how much of it has
+    # been applied to bills.
+    amount_credited: MoneyOut
+    # For a bill: what is still owed. For a vendor credit: the credit not yet applied.
+    # Zero for a draft or a void document.
     balance: MoneyOut
 
 
@@ -125,6 +132,14 @@ class BillPaymentOut(BaseModel):
     payment_id: int
     number: int
     payment_date: date
+    amount: MoneyOut
+
+
+class BillCreditOut(BaseModel):
+    # On a bill: the vendor credit applied to it. On a vendor credit: the bill settled.
+    bill_id: int
+    number: int | None
+    allocated_on: date
     amount: MoneyOut
 
 
@@ -136,6 +151,7 @@ class BillOut(BillSummaryOut):
     voided_at: datetime | None
     lines: list[BillLineOut]
     payments: list[BillPaymentOut]
+    credits: list[BillCreditOut]
 
 
 class BillPageOut(BaseModel):
@@ -151,6 +167,12 @@ class AllocationIn(BaseModel):
     amount: PositiveAmount
 
 
+def _check_distinct(allocations: list[AllocationIn]) -> None:
+    bill_ids = [allocation.bill_id for allocation in allocations]
+    if len(set(bill_ids)) != len(bill_ids):
+        raise ValueError("A bill appears twice")
+
+
 class PaymentIn(BaseModel):
     vendor_id: int
     payment_date: date
@@ -159,16 +181,30 @@ class PaymentIn(BaseModel):
     payment_account_id: int
     reference: Reference | None = None
     notes: Notes | None = None
+    # What is not put against a bill stays with the vendor as credit: a prepayment.
+    allocations: list[AllocationIn] = Field(default_factory=list, max_length=200)
+
+    @model_validator(mode="after")
+    def _not_over_allocated(self) -> Self:
+        _check_distinct(self.allocations)
+        if sum(allocation.amount for allocation in self.allocations) > self.amount:
+            raise ValueError("The amounts against the bills add up to more than the payment")
+        return self
+
+
+class ApplyIn(BaseModel):
+    """Puts credit, from a vendor credit or an earlier payment, against bills."""
+
     allocations: list[AllocationIn] = Field(min_length=1, max_length=200)
 
     @model_validator(mode="after")
-    def _fully_allocated(self) -> Self:
-        bill_ids = [allocation.bill_id for allocation in self.allocations]
-        if len(set(bill_ids)) != len(bill_ids):
-            raise ValueError("A bill appears twice in the payment")
-        if sum(allocation.amount for allocation in self.allocations) != self.amount:
-            raise ValueError("The amounts against the bills must add up to the payment")
+    def _distinct(self) -> Self:
+        _check_distinct(self.allocations)
         return self
+
+
+class UnapplyIn(BaseModel):
+    bill_id: int
 
 
 class AllocationOut(BaseModel):
@@ -185,6 +221,8 @@ class PaymentSummaryOut(BaseModel):
     vendor_name: str
     payment_date: date
     amount: MoneyOut
+    # The part not put against any bill: credit with the vendor.
+    unallocated: MoneyOut
     reference: str | None
 
 
@@ -215,6 +253,8 @@ class AgedRowOut(BaseModel):
     days_31_60: MoneyOut
     days_61_90: MoneyOut
     over_90: MoneyOut
+    # Vendor credits and payments not yet applied to a bill. It reduces the total.
+    credit: MoneyOut
     total: MoneyOut
 
 

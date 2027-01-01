@@ -5,7 +5,7 @@ from typing import Annotated, Self
 from pydantic import BaseModel, EmailStr, Field, StringConstraints, model_validator
 
 from app.ledger.schemas import Amount, MoneyOut, Name
-from app.sales.models import InvoiceStatus, PaymentStatus
+from app.sales.models import InvoiceKind, InvoiceStatus, PaymentStatus
 
 Reference = Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)]
 Notes = Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)]
@@ -99,8 +99,24 @@ class InvoiceIn(BaseModel):
 
 
 class InvoiceCreateIn(InvoiceIn):
+    # An invoice, or a credit note. It cannot be changed afterwards.
+    kind: InvoiceKind = InvoiceKind.INVOICE
     # Post the invoice straight away, in the same transaction that creates it.
     post: bool = False
+
+
+class SendIn(BaseModel):
+    # Left out: the customer's email address.
+    to: EmailStr | None = None
+    # Added above the standard text of the email.
+    message: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)] | None = None
+
+
+class SendOut(BaseModel):
+    to: str
+    # False when the server only writes emails to its log (MAIL_BACKEND=log).
+    delivery_configured: bool
+    invoice: "InvoiceOut"
 
 
 class VoidIn(BaseModel):
@@ -123,6 +139,7 @@ class InvoiceLineOut(BaseModel):
 
 class InvoiceSummaryOut(BaseModel):
     id: int
+    kind: InvoiceKind
     number: int | None
     status: InvoiceStatus
     customer_id: int
@@ -134,7 +151,11 @@ class InvoiceSummaryOut(BaseModel):
     tax_total: MoneyOut
     total: MoneyOut
     amount_paid: MoneyOut
-    # What is still owed: zero for a draft or a void invoice.
+    # For an invoice: credit notes applied to it. For a credit note: how much of it has
+    # been applied to invoices.
+    amount_credited: MoneyOut
+    # For an invoice: what is still owed. For a credit note: the credit not yet applied.
+    # Zero for a draft or a void document.
     balance: MoneyOut
 
 
@@ -145,14 +166,25 @@ class InvoicePaymentOut(BaseModel):
     amount: MoneyOut
 
 
+class InvoiceCreditOut(BaseModel):
+    # On an invoice: the credit note applied to it. On a credit note: the invoice settled.
+    invoice_id: int
+    number: int | None
+    allocated_on: date
+    amount: MoneyOut
+
+
 class InvoiceOut(InvoiceSummaryOut):
     notes: str | None
     journal_entry_id: int | None
     created_at: datetime
     posted_at: datetime | None
     voided_at: datetime | None
+    # When it was last emailed to the customer.
+    sent_at: datetime | None
     lines: list[InvoiceLineOut]
     payments: list[InvoicePaymentOut]
+    credits: list[InvoiceCreditOut]
 
 
 class InvoicePageOut(BaseModel):
@@ -168,6 +200,12 @@ class AllocationIn(BaseModel):
     amount: PositiveAmount
 
 
+def _check_distinct(allocations: list[AllocationIn]) -> None:
+    invoice_ids = [allocation.invoice_id for allocation in allocations]
+    if len(set(invoice_ids)) != len(invoice_ids):
+        raise ValueError("An invoice appears twice")
+
+
 class PaymentIn(BaseModel):
     customer_id: int
     payment_date: date
@@ -176,16 +214,30 @@ class PaymentIn(BaseModel):
     deposit_account_id: int
     reference: Reference | None = None
     notes: Notes | None = None
+    # What is not put against an invoice stays on the customer's account as credit.
+    allocations: list[AllocationIn] = Field(default_factory=list, max_length=200)
+
+    @model_validator(mode="after")
+    def _not_over_allocated(self) -> Self:
+        _check_distinct(self.allocations)
+        if sum(allocation.amount for allocation in self.allocations) > self.amount:
+            raise ValueError("The amounts against the invoices add up to more than the payment")
+        return self
+
+
+class ApplyIn(BaseModel):
+    """Puts credit, from a credit note or an earlier payment, against invoices."""
+
     allocations: list[AllocationIn] = Field(min_length=1, max_length=200)
 
     @model_validator(mode="after")
-    def _fully_allocated(self) -> Self:
-        invoice_ids = [allocation.invoice_id for allocation in self.allocations]
-        if len(set(invoice_ids)) != len(invoice_ids):
-            raise ValueError("An invoice appears twice in the payment")
-        if sum(allocation.amount for allocation in self.allocations) != self.amount:
-            raise ValueError("The amounts against the invoices must add up to the payment")
+    def _distinct(self) -> Self:
+        _check_distinct(self.allocations)
         return self
+
+
+class UnapplyIn(BaseModel):
+    invoice_id: int
 
 
 class AllocationOut(BaseModel):
@@ -202,6 +254,8 @@ class PaymentSummaryOut(BaseModel):
     customer_name: str
     payment_date: date
     amount: MoneyOut
+    # The part not put against any invoice: credit on the customer's account.
+    unallocated: MoneyOut
     reference: str | None
 
 
@@ -220,6 +274,31 @@ class PaymentPageOut(BaseModel):
     total: int
 
 
+# --- Customer statement --------------------------------------------------------------
+
+
+class CustomerStatementLineOut(BaseModel):
+    line_date: date
+    # "invoice", "credit_note" or "payment".
+    kind: str
+    document_id: int
+    number: int
+    reference: str | None
+    # Positive adds to what the customer owes; negative takes away.
+    amount: MoneyOut
+    balance: MoneyOut
+
+
+class CustomerStatementOut(BaseModel):
+    customer_id: int
+    customer_name: str
+    date_from: date
+    date_to: date
+    opening_balance: MoneyOut
+    lines: list[CustomerStatementLineOut]
+    closing_balance: MoneyOut
+
+
 # --- Aged receivables ----------------------------------------------------------------
 
 
@@ -232,6 +311,8 @@ class AgedRowOut(BaseModel):
     days_31_60: MoneyOut
     days_61_90: MoneyOut
     over_90: MoneyOut
+    # Credit notes and payments not yet applied to an invoice. It reduces the total.
+    credit: MoneyOut
     total: MoneyOut
 
 

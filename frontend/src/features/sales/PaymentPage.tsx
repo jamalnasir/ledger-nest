@@ -10,6 +10,8 @@ import { FormError } from '../../components/FormError.tsx'
 import { formatDate } from '../../utils/dates.ts'
 import { formatMoney } from '../../utils/money.ts'
 import { useOrganisation } from '../auth/auth-context.ts'
+import { toUnits } from '../../utils/decimal.ts'
+import { ApplyCreditPanel } from './ApplyCreditPanel.tsx'
 import { invoiceLabel, paymentLabel, useRefreshSales, useSalesKey } from './sales-api.ts'
 import { VoidDialog } from '../../components/VoidDialog.tsx'
 
@@ -34,11 +36,19 @@ export function PaymentPage() {
     },
   })
 
+  const unapply = useMutation({
+    mutationFn: (invoiceId: number) =>
+      apiFetch(`${path}/unapply`, { method: 'POST', body: { invoice_id: invoiceId } }),
+    onSuccess: refresh,
+  })
+
   if (payment.isPending) return <Loader aria-label="Loading payment" />
   if (payment.error) return <FormError error={payment.error} />
   const data = payment.data
   const money = (value: string) => formatMoney(value, organisation.base_currency)
   const label = paymentLabel(data)
+  const isAccountant = roleAtLeast(organisation.role, 'accountant')
+  const unallocated = toUnits(data.unallocated) > 0n
 
   return (
     <Stack>
@@ -68,18 +78,23 @@ export function PaymentPage() {
             </Text>
           )}
         </div>
-        {data.status === 'posted' && roleAtLeast(organisation.role, 'accountant') && (
+        {data.status === 'posted' && isAccountant && (
           <Button variant="default" onClick={() => setVoiding(true)}>
             Void
           </Button>
         )}
       </Group>
 
-      <Table verticalSpacing="sm" maw={480}>
+      <FormError error={unapply.error} />
+      {data.allocations.length === 0 && (
+        <Text c="dimmed">This payment is not against any invoice.</Text>
+      )}
+      <Table verticalSpacing="sm" maw={560} display={data.allocations.length === 0 ? 'none' : undefined}>
         <Table.Thead>
           <Table.Tr>
             <Table.Th>Invoice</Table.Th>
             <Table.Th ta="right">{data.status === 'posted' ? 'Paid' : 'Was paid'}</Table.Th>
+            <Table.Th />
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody>
@@ -91,10 +106,36 @@ export function PaymentPage() {
                 </Anchor>
               </Table.Td>
               <Table.Td ta="right">{money(allocation.amount)}</Table.Td>
+              <Table.Td ta="right">
+                {data.status === 'posted' && isAccountant && (
+                  <Button
+                    variant="subtle"
+                    size="compact-sm"
+                    loading={unapply.isPending}
+                    onClick={() => unapply.mutate(allocation.invoice_id)}
+                  >
+                    Remove
+                  </Button>
+                )}
+              </Table.Td>
             </Table.Tr>
           ))}
         </Table.Tbody>
       </Table>
+
+      {data.status === 'posted' && unallocated && (
+        <Text>
+          <b>{money(data.unallocated)}</b> of this payment is not against any invoice. It is
+          credit on the customer’s account.
+        </Text>
+      )}
+      {data.status === 'posted' && unallocated && isAccountant && (
+        <ApplyCreditPanel
+          customerId={data.customer_id}
+          available={data.unallocated}
+          applyPath={`${path}/apply`}
+        />
+      )}
 
       {data.notes && (
         <div>

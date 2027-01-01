@@ -29,6 +29,9 @@ LOGIN_PER_IP = Limit(attempts=30, window_seconds=5 * 60)
 LOGIN_FAILURES_PER_EMAIL_AND_IP = Limit(attempts=5, window_seconds=15 * 60)
 LOGIN_FAILURES_PER_EMAIL = Limit(attempts=20, window_seconds=60 * 60)
 REGISTER_PER_IP = Limit(attempts=10, window_seconds=60 * 60)
+# Emails the application sends on request: password reset and email confirmation links.
+EMAIL_LINKS_PER_IP = Limit(attempts=10, window_seconds=60 * 60)
+EMAIL_LINKS_PER_EMAIL = Limit(attempts=3, window_seconds=60 * 60)
 
 
 def _email_id(email: str) -> str:
@@ -62,6 +65,12 @@ def _count_request(limiter: RateLimiter, key: str, limit: Limit) -> None:
 
 def check_register_allowed(limiter: RateLimiter, ip: str | None) -> None:
     _count_request(limiter, _ip_key("register", ip), REGISTER_PER_IP)
+
+
+def check_email_link_allowed(limiter: RateLimiter, ip: str | None, email: str) -> None:
+    """Limits how many links one address can ask for, and how many one mailbox can be sent."""
+    _count_request(limiter, _ip_key("email-link", ip), EMAIL_LINKS_PER_IP)
+    _count_request(limiter, f"email-link:email:{_email_id(email)}", EMAIL_LINKS_PER_EMAIL)
 
 
 def check_login_allowed(limiter: RateLimiter, ip: str | None, email: str) -> None:

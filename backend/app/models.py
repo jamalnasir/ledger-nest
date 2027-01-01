@@ -5,6 +5,7 @@ Alembic and the tests import this module. Add new model modules here.
 
 from app.audit import models as audit_models
 from app.auth import models as auth_models
+from app.banking import models as banking_models
 from app.core.db import Base
 from app.ledger import models as ledger_models
 from app.purchases import models as purchases_models
@@ -15,6 +16,7 @@ __all__ = [
     "Base",
     "audit_models",
     "auth_models",
+    "banking_models",
     "ledger_models",
     "purchases_models",
     "sales_models",

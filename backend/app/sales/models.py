@@ -86,17 +86,24 @@ class InvoiceStatus(enum.StrEnum):
     VOID = "void"
 
 
-class Invoice(IdMixin, TenantScoped, Base):
-    """A sales invoice.
+class InvoiceKind(enum.StrEnum):
+    INVOICE = "invoice"  # the customer owes us
+    CREDIT_NOTE = "credit_note"  # we owe the customer: a return, a discount, a correction
 
-    A draft can be edited and deleted. Posting gives it the next invoice number and posts
-    a journal entry; after that it cannot be changed. A posted invoice with no payments
-    against it can be voided, which reverses its journal entry.
+
+class Invoice(IdMixin, TenantScoped, Base):
+    """A sales invoice, or a credit note, which is an invoice the other way round.
+
+    A draft can be edited and deleted. Posting gives it the next number of its kind and
+    posts a journal entry; after that it cannot be changed. A posted invoice with nothing
+    paid or credited against it can be voided, which reverses its journal entry. So can a
+    credit note that has not been applied to any invoice.
     """
 
     __tablename__ = "invoices"
     __table_args__ = tenant_table_args(
-        UniqueConstraint("tenant_id", "number"),
+        # Invoices and credit notes are numbered separately.
+        UniqueConstraint("tenant_id", "kind", "number"),
         ForeignKeyConstraint(
             ["tenant_id", "customer_id"],
             ["customers.tenant_id", "customers.id"],
@@ -113,6 +120,7 @@ class Invoice(IdMixin, TenantScoped, Base):
     )
 
     customer_id: Mapped[int] = mapped_column(BigId)
+    kind: Mapped[InvoiceKind] = mapped_column(str_enum(InvoiceKind), default=InvoiceKind.INVOICE)
     number: Mapped[int | None] = mapped_column(BigId)
     status: Mapped[InvoiceStatus] = mapped_column(
         str_enum(InvoiceStatus), default=InvoiceStatus.DRAFT
@@ -131,6 +139,8 @@ class Invoice(IdMixin, TenantScoped, Base):
     created_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow_seconds)
     posted_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
     voided_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+    # When it was last emailed to the customer. Kept apart from the immutable posting.
+    sent_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
 
     lines: Mapped[list["InvoiceLine"]] = relationship(
         primaryjoin="InvoiceLine.invoice_id == Invoice.id",
@@ -178,10 +188,12 @@ class PaymentStatus(enum.StrEnum):
 
 
 class CustomerPayment(IdMixin, TenantScoped, Base):
-    """Money received from a customer, shared out over one or more of their invoices.
+    """Money received from a customer, shared out over their invoices.
 
-    A payment is posted to the ledger as it is recorded. It cannot be changed afterwards;
-    voiding it reverses its journal entry and frees the invoices it paid.
+    Whatever is not shared out stays on the customer's account as credit, and can be
+    applied to invoices later. A payment is posted to the ledger as it is recorded. Its
+    amount cannot be changed afterwards; voiding it reverses its journal entry and frees
+    the invoices it paid.
     """
 
     __tablename__ = "customer_payments"
@@ -252,3 +264,30 @@ class PaymentAllocation(IdMixin, TenantScoped, Base):
     payment_id: Mapped[int] = mapped_column(BigId)
     invoice_id: Mapped[int] = mapped_column(BigId)
     amount: Mapped[Money]
+    # The day the money was put against the invoice: the payment date, or later for credit
+    # that was applied afterwards. Reports as of an earlier date leave it out.
+    allocated_on: Mapped[date] = mapped_column(Date)
+
+
+class CreditAllocation(IdMixin, TenantScoped, Base):
+    """The part of a credit note that settles one invoice."""
+
+    __tablename__ = "credit_allocations"
+    __table_args__ = tenant_table_args(
+        UniqueConstraint("tenant_id", "credit_note_id", "invoice_id"),
+        ForeignKeyConstraint(
+            ["tenant_id", "credit_note_id"],
+            ["invoices.tenant_id", "invoices.id"],
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "invoice_id"], ["invoices.tenant_id", "invoices.id"], ondelete="RESTRICT"
+        ),
+        CheckConstraint("amount > 0", name="amount_is_positive"),
+        Index("ix_credit_allocations_tenant_id_invoice_id", "tenant_id", "invoice_id"),
+    )
+
+    credit_note_id: Mapped[int] = mapped_column(BigId)
+    invoice_id: Mapped[int] = mapped_column(BigId)
+    amount: Mapped[Money]
+    allocated_on: Mapped[date] = mapped_column(Date)

@@ -20,7 +20,7 @@ import { z } from 'zod'
 
 import { apiFetch } from '../../api/client.ts'
 import type { LedgerAccount } from '../../api/ledger-types.ts'
-import type { Customer, Invoice, TaxRate } from '../../api/sales-types.ts'
+import type { Customer, Invoice, InvoiceKind, TaxRate } from '../../api/sales-types.ts'
 import { roleAtLeast } from '../../api/types.ts'
 import { FormError } from '../../components/FormError.tsx'
 import { todayIso } from '../../utils/dates.ts'
@@ -29,6 +29,7 @@ import { formatMoney } from '../../utils/money.ts'
 import { useOrganisation } from '../auth/auth-context.ts'
 import { postableAccounts, useAccounts } from '../ledger/ledger-api.ts'
 import {
+  kindName,
   percentLabel,
   useCustomers,
   useRefreshSales,
@@ -66,8 +67,11 @@ const schema = z
 
 type FormValues = z.infer<typeof schema>
 
-/** Creates an invoice, or edits a draft when the address has an invoice id. */
-export function InvoiceFormPage() {
+/**
+ * Creates an invoice or a credit note, or edits a draft when the address has an id.
+ * `kind` is what a new document will be; a draft keeps the kind it was made with.
+ */
+export function InvoiceFormPage({ kind = 'invoice' }: { kind?: InvoiceKind }) {
   const { invoiceId } = useParams()
   const key = useSalesKey()
   const accounts = useAccounts()
@@ -86,7 +90,7 @@ export function InvoiceFormPage() {
   if (invoice.data && invoice.data.status !== 'draft') {
     return (
       <Alert color="yellow" variant="light">
-        This invoice is {invoice.data.status} and cannot be changed.{' '}
+        This {kindName(invoice.data.kind)} is {invoice.data.status} and cannot be changed.{' '}
         <Link to={`/sales/invoices/${invoice.data.id}`}>Open it</Link> instead.
       </Alert>
     )
@@ -101,7 +105,8 @@ export function InvoiceFormPage() {
   return (
     <InvoiceForm
       // The key gives an edited draft a fresh form if the address changes to another invoice.
-      key={invoiceId ?? 'new'}
+      key={invoiceId ?? `new-${kind}`}
+      kind={invoice.data?.kind ?? kind}
       accounts={accounts.data}
       customers={customers.data}
       taxRates={taxRates.data}
@@ -111,13 +116,15 @@ export function InvoiceFormPage() {
 }
 
 interface FormProps {
+  kind: InvoiceKind
   accounts: LedgerAccount[]
   customers: Customer[]
   taxRates: TaxRate[]
   invoice?: Invoice
 }
 
-function InvoiceForm({ accounts, customers, taxRates, invoice }: FormProps) {
+function InvoiceForm({ kind, accounts, customers, taxRates, invoice }: FormProps) {
+  const noun = kindName(kind)
   const organisation = useOrganisation()
   const navigate = useNavigate()
   const refresh = useRefreshSales()
@@ -184,7 +191,7 @@ function InvoiceForm({ accounts, customers, taxRates, invoice }: FormProps) {
       const body = {
         customer_id: Number(values.customer_id),
         invoice_date: values.invoice_date,
-        due_date: values.due_date || null,
+        due_date: kind === 'invoice' ? values.due_date || null : null,
         reference: values.reference || null,
         notes: values.notes || null,
         lines: values.lines.map((line) => ({
@@ -196,7 +203,10 @@ function InvoiceForm({ accounts, customers, taxRates, invoice }: FormProps) {
         })),
       }
       if (!invoice) {
-        return apiFetch<Invoice>('/sales/invoices', { method: 'POST', body: { ...body, post } })
+        return apiFetch<Invoice>('/sales/invoices', {
+          method: 'POST',
+          body: { ...body, kind, post },
+        })
       }
       const path = `/sales/invoices/${invoice.id}`
       const saved = await apiFetch<Invoice>(path, { method: 'PUT', body })
@@ -226,7 +236,14 @@ function InvoiceForm({ accounts, customers, taxRates, invoice }: FormProps) {
   return (
     <form onSubmit={submit(false)} noValidate>
       <Stack>
-        <Title order={3}>{invoice ? 'Edit draft invoice' : 'New invoice'}</Title>
+        <Title order={3}>{invoice ? `Edit draft ${noun}` : `New ${noun}`}</Title>
+        {kind === 'credit_note' && (
+          <Text c="dimmed" maw={640}>
+            A credit note reduces what the customer owes, for a return, a discount or a
+            correction. Enter the amounts as positive numbers. After posting, apply it to one
+            or more invoices, or leave it on the customer’s account.
+          </Text>
+        )}
         <FormError error={save.error} />
         <Group align="flex-start">
           <NativeSelect
@@ -240,22 +257,24 @@ function InvoiceForm({ accounts, customers, taxRates, invoice }: FormProps) {
             {...form.register('customer_id')}
           />
           <TextInput
-            label="Invoice date"
+            label={kind === 'invoice' ? 'Invoice date' : 'Date'}
             type="date"
             error={errors.invoice_date?.message}
             {...form.register('invoice_date')}
           />
-          <TextInput
-            label="Due date"
-            type="date"
-            description={
-              customer
-                ? `Empty: ${customer.payment_terms_days} days after the invoice date`
-                : 'Empty: the customer’s payment terms'
-            }
-            error={errors.due_date?.message}
-            {...form.register('due_date')}
-          />
+          {kind === 'invoice' && (
+            <TextInput
+              label="Due date"
+              type="date"
+              description={
+                customer
+                  ? `Empty: ${customer.payment_terms_days} days after the invoice date`
+                  : 'Empty: the customer’s payment terms'
+              }
+              error={errors.due_date?.message}
+              {...form.register('due_date')}
+            />
+          )}
           <TextInput
             label="Reference"
             description="Optional, such as an order number"
@@ -382,7 +401,7 @@ function InvoiceForm({ accounts, customers, taxRates, invoice }: FormProps) {
           </Button>
           {canPost && (
             <Button onClick={submit(true)} disabled={subtotal + tax === 0n} loading={save.isPending}>
-              Post invoice
+              Post {noun}
             </Button>
           )}
           <Button
@@ -395,7 +414,7 @@ function InvoiceForm({ accounts, customers, taxRates, invoice }: FormProps) {
         </Group>
         <Text c="dimmed" size="sm">
           {canPost
-            ? 'Posting gives the invoice its number and records it in the ledger. After that it cannot be changed, only voided.'
+            ? `Posting gives the ${noun} its number and records it in the ledger. After that it cannot be changed, only voided.`
             : 'Your role can save drafts. An accountant posts them.'}
         </Text>
       </Stack>

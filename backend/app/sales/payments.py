@@ -14,19 +14,20 @@ from app.ledger.common import Actor, audit
 from app.ledger.documents import document_label
 from app.ledger.models import Account, AccountType, JournalEntry, JournalLine
 from app.sales.customers import get_customer
-from app.sales.invoices import invoice_label, paid_amounts
+from app.sales.invoices import check_allocations, invoice_label
 from app.sales.models import (
     Customer,
     CustomerPayment,
     Invoice,
-    InvoiceStatus,
     PaymentAllocation,
     PaymentStatus,
 )
 from app.sales.schemas import AllocationOut, PaymentIn, PaymentOut, PaymentSummaryOut
+from app.sales.settings import receivable_account
 
 PAYMENT_SEQUENCE = "customer_payment"
 SOURCE_TYPE = "customer_payment"
+ZERO = Decimal(0)
 
 
 def payment_label(payment: CustomerPayment) -> str:
@@ -51,6 +52,10 @@ def find_by_idempotency_key(session: Session, key: str) -> CustomerPayment | Non
     return session.scalar(select(CustomerPayment).where(CustomerPayment.idempotency_key == key))
 
 
+def _allocated(payment: CustomerPayment) -> Decimal:
+    return sum((allocation.amount for allocation in payment.allocations), ZERO)
+
+
 def record_payment(
     session: Session,
     actor: Actor,
@@ -59,9 +64,10 @@ def record_payment(
     idempotency_key: str | None = None,
     idempotency_hash: str | None = None,
 ) -> CustomerPayment:
-    """Records a payment against a customer's invoices and posts it to the ledger.
+    """Records a payment from a customer and posts it to the ledger.
 
     The entry debits the account the money went into and credits accounts receivable.
+    The part not put against an invoice stays on the customer's account as credit.
     """
     customer = get_customer(session, body.customer_id)
     deposit = session.scalar(select(Account).where(Account.id == body.deposit_account_id))
@@ -73,38 +79,18 @@ def record_payment(
             "Money received goes into an asset account, such as a bank account",
         )
 
-    # Lock the invoices, so two payments at once cannot both pay the same balance.
     wanted = {allocation.invoice_id: allocation.amount for allocation in body.allocations}
-    invoices = {
-        invoice.id: invoice
-        for invoice in session.scalars(
-            select(Invoice).where(Invoice.id.in_(wanted)).order_by(Invoice.id).with_for_update()
-        )
-    }
-    paid = paid_amounts(session, wanted)
-    receivable_credits: dict[int, Decimal] = {}
+    invoices = check_allocations(session, customer, wanted, body.amount)
+    control_amounts: dict[int, Decimal] = {}
     for invoice_id, amount in wanted.items():
-        invoice = invoices.get(invoice_id)
-        if invoice is None or invoice.customer_id != customer.id:
-            raise HTTPException(
-                status.HTTP_422_UNPROCESSABLE_CONTENT,
-                f"One of the invoices does not belong to {customer.name}",
-            )
-        label = invoice_label(invoice)
-        if invoice.status is not InvoiceStatus.POSTED or invoice.receivable_account_id is None:
-            raise HTTPException(
-                status.HTTP_409_CONFLICT,
-                f"Invoice {label} is {invoice.status.value}, so it cannot be paid",
-            )
-        owed = invoice.total - paid.get(invoice_id, Decimal(0))
-        if amount > owed:
-            raise HTTPException(
-                status.HTTP_409_CONFLICT,
-                f"Invoice {label} has only {owed:.2f} left to pay",
-            )
-        account_id = invoice.receivable_account_id
-        receivable_credits[account_id] = receivable_credits.get(account_id, Decimal(0)) + amount
-    if deposit.id in receivable_credits:
+        account_id = invoices[invoice_id].receivable_account_id
+        if account_id is not None:
+            control_amounts[account_id] = control_amounts.get(account_id, ZERO) + amount
+    unallocated = body.amount - sum(wanted.values(), ZERO)
+    if unallocated:
+        account_id = receivable_account(session).id
+        control_amounts[account_id] = control_amounts.get(account_id, ZERO) + unallocated
+    if deposit.id in control_amounts:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             "The money cannot go into the accounts receivable account",
@@ -122,7 +108,7 @@ def record_payment(
         idempotency_hash=idempotency_hash,
         created_by_id=actor.user_id,
         allocations=[
-            PaymentAllocation(invoice_id=invoice_id, amount=amount)
+            PaymentAllocation(invoice_id=invoice_id, amount=amount, allocated_on=body.payment_date)
             for invoice_id, amount in wanted.items()
         ],
     )
@@ -130,6 +116,7 @@ def record_payment(
     session.flush()
     label = payment_label(payment)
 
+    # The bank or cash account takes the whole amount on one side, receivables the other.
     entry = JournalEntry(
         entry_date=payment.payment_date,
         description=f"Payment {label} from {customer.name}"[:500],
@@ -137,13 +124,7 @@ def record_payment(
         source_type=SOURCE_TYPE,
         source_id=payment.id,
         created_by_id=actor.user_id,
-        lines=[
-            JournalLine(line_no=1, account_id=deposit.id, debit=payment.amount),
-            *(
-                JournalLine(line_no=number, account_id=account_id, credit=amount)
-                for number, (account_id, amount) in enumerate(receivable_credits.items(), start=2)
-            ),
-        ],
+        lines=_entry_lines(deposit.id, payment.amount, control_amounts),
     )
     session.add(entry)
     session.flush()
@@ -165,6 +146,84 @@ def record_payment(
         },
     )
     return payment
+
+
+def _entry_lines(
+    money_account_id: int, amount: Decimal, control_amounts: dict[int, Decimal]
+) -> list[JournalLine]:
+    """Money received: debit the bank, credit accounts receivable."""
+    return [
+        JournalLine(line_no=1, account_id=money_account_id, debit=amount),
+        *(
+            JournalLine(line_no=number, account_id=account_id, credit=part)
+            for number, (account_id, part) in enumerate(control_amounts.items(), start=2)
+        ),
+    ]
+
+
+def _require_posted(payment: CustomerPayment) -> None:
+    if payment.status is not PaymentStatus.POSTED:
+        raise HTTPException(status.HTTP_409_CONFLICT, "This payment is void")
+
+
+def apply_payment(
+    session: Session, actor: Actor, payment: CustomerPayment, wanted: dict[int, Decimal], on: date
+) -> None:
+    """Puts money left on a payment against the customer's invoices.
+
+    Nothing is posted to the ledger: the payment already reduced accounts receivable.
+    """
+    _require_posted(payment)
+    customer = get_customer(session, payment.customer_id)
+    invoices = check_allocations(session, customer, wanted, payment.amount - _allocated(payment))
+    existing = {allocation.invoice_id: allocation for allocation in payment.allocations}
+    for invoice_id, amount in wanted.items():
+        if invoice_id in existing:
+            existing[invoice_id].amount += amount
+        else:
+            payment.allocations.append(
+                PaymentAllocation(
+                    invoice_id=invoice_id,
+                    amount=amount,
+                    allocated_on=max(on, payment.payment_date),
+                )
+            )
+    session.flush()
+    audit(
+        session,
+        actor,
+        "customer_payment.applied",
+        "customer_payment",
+        payment.id,
+        {
+            "number": payment_label(payment),
+            "invoices": {invoice_label(invoices[i]): f"{a:.4f}" for i, a in wanted.items()},
+        },
+    )
+
+
+def unapply_payment(
+    session: Session, actor: Actor, payment: CustomerPayment, invoice_id: int
+) -> None:
+    """Takes a payment off one invoice. The money stays on the customer's account."""
+    _require_posted(payment)
+    allocation = next((a for a in payment.allocations if a.invoice_id == invoice_id), None)
+    if allocation is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "This payment is not against that invoice")
+    audit(
+        session,
+        actor,
+        "customer_payment.unapplied",
+        "customer_payment",
+        payment.id,
+        {
+            "number": payment_label(payment),
+            "invoice_id": invoice_id,
+            "amount": f"{allocation.amount:.4f}",
+        },
+    )
+    payment.allocations.remove(allocation)
+    session.flush()
 
 
 def void_payment(
@@ -193,7 +252,7 @@ def void_payment(
 # --- Reading -------------------------------------------------------------------------
 
 
-def _summary_fields(payment: CustomerPayment, customer_name: str) -> dict:  # type: ignore[type-arg]
+def _summary_fields(payment: CustomerPayment, customer_name: str, allocated: Decimal) -> dict:  # type: ignore[type-arg]
     return {
         "id": payment.id,
         "number": payment.number,
@@ -202,6 +261,9 @@ def _summary_fields(payment: CustomerPayment, customer_name: str) -> dict:  # ty
         "customer_name": customer_name,
         "payment_date": payment.payment_date,
         "amount": payment.amount,
+        "unallocated": payment.amount - allocated
+        if payment.status is PaymentStatus.POSTED
+        else ZERO,
         "reference": payment.reference,
     }
 
@@ -214,7 +276,7 @@ def to_payment_out(session: Session, payment: CustomerPayment) -> PaymentOut:
         session.execute(select(Invoice.id, Invoice.number).where(Invoice.id.in_(invoice_ids))).all()
     )
     return PaymentOut(
-        **_summary_fields(payment, customer.name),
+        **_summary_fields(payment, customer.name, _allocated(payment)),
         deposit_account_id=deposit.id,
         deposit_account_name=f"{deposit.code} {deposit.name}",
         notes=payment.notes,
@@ -247,14 +309,24 @@ def list_payments(
     ).all()
     customer_ids = {payment.customer_id for payment in payments}
     names: dict[int, str] = {}
-    if customer_ids:
+    allocated: dict[int, Decimal] = {}
+    if payments:
         names = dict(
             session.execute(
                 select(Customer.id, Customer.name).where(Customer.id.in_(customer_ids))
             ).all()
         )
+        allocated = dict(
+            session.execute(
+                select(PaymentAllocation.payment_id, func.sum(PaymentAllocation.amount))
+                .where(PaymentAllocation.payment_id.in_([payment.id for payment in payments]))
+                .group_by(PaymentAllocation.payment_id)
+            ).all()
+        )
     items = [
-        PaymentSummaryOut(**_summary_fields(payment, names[payment.customer_id]))
+        PaymentSummaryOut(
+            **_summary_fields(payment, names[payment.customer_id], allocated.get(payment.id, ZERO))
+        )
         for payment in payments
     ]
     return items, total

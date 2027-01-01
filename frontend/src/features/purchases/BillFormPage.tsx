@@ -20,7 +20,7 @@ import { z } from 'zod'
 
 import { apiFetch } from '../../api/client.ts'
 import type { LedgerAccount } from '../../api/ledger-types.ts'
-import type { Bill, Vendor } from '../../api/purchases-types.ts'
+import type { Bill, BillKind, Vendor } from '../../api/purchases-types.ts'
 import type { TaxRate } from '../../api/sales-types.ts'
 import { roleAtLeast } from '../../api/types.ts'
 import { FormError } from '../../components/FormError.tsx'
@@ -30,6 +30,7 @@ import { formatMoney } from '../../utils/money.ts'
 import { useOrganisation } from '../auth/auth-context.ts'
 import { postableAccounts, useAccounts } from '../ledger/ledger-api.ts'
 import {
+  kindName,
   useVendors,
   useRefreshPurchases,
   usePurchasesKey,
@@ -66,8 +67,11 @@ const schema = z
 
 type FormValues = z.infer<typeof schema>
 
-/** Creates a bill, or edits a draft when the address has a bill id. */
-export function BillFormPage() {
+/**
+ * Creates a bill or a vendor credit, or edits a draft when the address has an id.
+ * `kind` is what a new document will be; a draft keeps the kind it was made with.
+ */
+export function BillFormPage({ kind = 'bill' }: { kind?: BillKind }) {
   const { billId } = useParams()
   const key = usePurchasesKey()
   const accounts = useAccounts()
@@ -86,7 +90,7 @@ export function BillFormPage() {
   if (bill.data && bill.data.status !== 'draft') {
     return (
       <Alert color="yellow" variant="light">
-        This bill is {bill.data.status} and cannot be changed.{' '}
+        This {kindName(bill.data.kind)} is {bill.data.status} and cannot be changed.{' '}
         <Link to={`/purchases/bills/${bill.data.id}`}>Open it</Link> instead.
       </Alert>
     )
@@ -101,7 +105,8 @@ export function BillFormPage() {
   return (
     <BillForm
       // The key gives an edited draft a fresh form if the address changes to another bill.
-      key={billId ?? 'new'}
+      key={billId ?? `new-${kind}`}
+      kind={bill.data?.kind ?? kind}
       accounts={accounts.data}
       vendors={vendors.data}
       taxRates={taxRates.data}
@@ -111,13 +116,15 @@ export function BillFormPage() {
 }
 
 interface FormProps {
+  kind: BillKind
   accounts: LedgerAccount[]
   vendors: Vendor[]
   taxRates: TaxRate[]
   bill?: Bill
 }
 
-function BillForm({ accounts, vendors, taxRates, bill }: FormProps) {
+function BillForm({ kind, accounts, vendors, taxRates, bill }: FormProps) {
+  const noun = kindName(kind)
   const organisation = useOrganisation()
   const navigate = useNavigate()
   const refresh = useRefreshPurchases()
@@ -187,7 +194,7 @@ function BillForm({ accounts, vendors, taxRates, bill }: FormProps) {
       const body = {
         vendor_id: Number(values.vendor_id),
         bill_date: values.bill_date,
-        due_date: values.due_date || null,
+        due_date: kind === 'bill' ? values.due_date || null : null,
         reference: values.reference || null,
         notes: values.notes || null,
         lines: values.lines.map((line) => ({
@@ -199,7 +206,10 @@ function BillForm({ accounts, vendors, taxRates, bill }: FormProps) {
         })),
       }
       if (!bill) {
-        return apiFetch<Bill>('/purchases/bills', { method: 'POST', body: { ...body, post } })
+        return apiFetch<Bill>('/purchases/bills', {
+          method: 'POST',
+          body: { ...body, kind, post },
+        })
       }
       const path = `/purchases/bills/${bill.id}`
       const saved = await apiFetch<Bill>(path, { method: 'PUT', body })
@@ -229,7 +239,14 @@ function BillForm({ accounts, vendors, taxRates, bill }: FormProps) {
   return (
     <form onSubmit={submit(false)} noValidate>
       <Stack>
-        <Title order={3}>{bill ? 'Edit draft bill' : 'New bill'}</Title>
+        <Title order={3}>{bill ? `Edit draft ${noun}` : `New ${noun}`}</Title>
+        {kind === 'vendor_credit' && (
+          <Text c="dimmed" maw={640}>
+            A vendor credit reduces what you owe the vendor, for a return, a discount or a
+            correction. Enter the amounts as positive numbers. After posting, apply it to one
+            or more bills, or leave it as credit with the vendor.
+          </Text>
+        )}
         <FormError error={save.error} />
         <Group align="flex-start">
           <NativeSelect
@@ -243,25 +260,27 @@ function BillForm({ accounts, vendors, taxRates, bill }: FormProps) {
             {...form.register('vendor_id')}
           />
           <TextInput
-            label="Bill date"
+            label={kind === 'bill' ? 'Bill date' : 'Date'}
             type="date"
             error={errors.bill_date?.message}
             {...form.register('bill_date')}
           />
-          <TextInput
-            label="Due date"
-            type="date"
-            description={
-              vendor
-                ? `Empty: ${vendor.payment_terms_days} days after the bill date`
-                : 'Empty: the vendor’s payment terms'
-            }
-            error={errors.due_date?.message}
-            {...form.register('due_date')}
-          />
+          {kind === 'bill' && (
+            <TextInput
+              label="Due date"
+              type="date"
+              description={
+                vendor
+                  ? `Empty: ${vendor.payment_terms_days} days after the bill date`
+                  : 'Empty: the vendor’s payment terms'
+              }
+              error={errors.due_date?.message}
+              {...form.register('due_date')}
+            />
+          )}
           <TextInput
             label="Vendor reference"
-            description="The vendor’s invoice number"
+            description="The vendor’s own number for it"
             error={errors.reference?.message}
             {...form.register('reference')}
           />
@@ -385,7 +404,7 @@ function BillForm({ accounts, vendors, taxRates, bill }: FormProps) {
           </Button>
           {canPost && (
             <Button onClick={submit(true)} disabled={subtotal + tax === 0n} loading={save.isPending}>
-              Post bill
+              Post {noun}
             </Button>
           )}
           <Button
@@ -398,7 +417,7 @@ function BillForm({ accounts, vendors, taxRates, bill }: FormProps) {
         </Group>
         <Text c="dimmed" size="sm">
           {canPost
-            ? 'Posting gives the bill its number and records it in the ledger. After that it cannot be changed, only voided.'
+            ? `Posting gives the ${noun} its number and records it in the ledger. After that it cannot be changed, only voided.`
             : 'Your role can save drafts. An accountant posts them.'}
         </Text>
       </Stack>

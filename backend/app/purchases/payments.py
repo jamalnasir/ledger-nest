@@ -13,20 +13,21 @@ from app.ledger import journals
 from app.ledger.common import Actor, audit
 from app.ledger.documents import document_label
 from app.ledger.models import Account, AccountType, JournalEntry, JournalLine
-from app.purchases.bills import bill_label, paid_amounts
+from app.purchases.bills import bill_label, check_allocations
 from app.purchases.models import (
     Bill,
     BillAllocation,
-    BillStatus,
     PaymentStatus,
     Vendor,
     VendorPayment,
 )
 from app.purchases.schemas import AllocationOut, PaymentIn, PaymentOut, PaymentSummaryOut
+from app.purchases.settings import payable_account
 from app.purchases.vendors import get_vendor
 
 PAYMENT_SEQUENCE = "vendor_payment"
 SOURCE_TYPE = "vendor_payment"
+ZERO = Decimal(0)
 
 
 def payment_label(payment: VendorPayment) -> str:
@@ -51,6 +52,10 @@ def find_by_idempotency_key(session: Session, key: str) -> VendorPayment | None:
     return session.scalar(select(VendorPayment).where(VendorPayment.idempotency_key == key))
 
 
+def _allocated(payment: VendorPayment) -> Decimal:
+    return sum((allocation.amount for allocation in payment.allocations), ZERO)
+
+
 def record_payment(
     session: Session,
     actor: Actor,
@@ -59,9 +64,10 @@ def record_payment(
     idempotency_key: str | None = None,
     idempotency_hash: str | None = None,
 ) -> VendorPayment:
-    """Records a payment against a vendor's bills and posts it to the ledger.
+    """Records a payment to a vendor and posts it to the ledger.
 
     The entry debits accounts payable and credits the account the money came out of.
+    The part not put against a bill stays with the vendor as credit: a prepayment.
     """
     vendor = get_vendor(session, body.vendor_id)
     source = session.scalar(select(Account).where(Account.id == body.payment_account_id))
@@ -73,38 +79,18 @@ def record_payment(
             "A payment comes out of an asset account, such as a bank account",
         )
 
-    # Lock the bills, so two payments at once cannot both pay the same balance.
     wanted = {allocation.bill_id: allocation.amount for allocation in body.allocations}
-    bills = {
-        bill.id: bill
-        for bill in session.scalars(
-            select(Bill).where(Bill.id.in_(wanted)).order_by(Bill.id).with_for_update()
-        )
-    }
-    paid = paid_amounts(session, wanted)
-    payable_debits: dict[int, Decimal] = {}
+    bills = check_allocations(session, vendor, wanted, body.amount)
+    control_amounts: dict[int, Decimal] = {}
     for bill_id, amount in wanted.items():
-        bill = bills.get(bill_id)
-        if bill is None or bill.vendor_id != vendor.id:
-            raise HTTPException(
-                status.HTTP_422_UNPROCESSABLE_CONTENT,
-                f"One of the bills does not belong to {vendor.name}",
-            )
-        label = bill_label(bill)
-        if bill.status is not BillStatus.POSTED or bill.payable_account_id is None:
-            raise HTTPException(
-                status.HTTP_409_CONFLICT,
-                f"Bill {label} is {bill.status.value}, so it cannot be paid",
-            )
-        owed = bill.total - paid.get(bill_id, Decimal(0))
-        if amount > owed:
-            raise HTTPException(
-                status.HTTP_409_CONFLICT,
-                f"Bill {label} has only {owed:.2f} left to pay",
-            )
-        account_id = bill.payable_account_id
-        payable_debits[account_id] = payable_debits.get(account_id, Decimal(0)) + amount
-    if source.id in payable_debits:
+        account_id = bills[bill_id].payable_account_id
+        if account_id is not None:
+            control_amounts[account_id] = control_amounts.get(account_id, ZERO) + amount
+    unallocated = body.amount - sum(wanted.values(), ZERO)
+    if unallocated:
+        account_id = payable_account(session).id
+        control_amounts[account_id] = control_amounts.get(account_id, ZERO) + unallocated
+    if source.id in control_amounts:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             "The money cannot come out of the accounts payable account",
@@ -122,13 +108,15 @@ def record_payment(
         idempotency_hash=idempotency_hash,
         created_by_id=actor.user_id,
         allocations=[
-            BillAllocation(bill_id=bill_id, amount=amount) for bill_id, amount in wanted.items()
+            BillAllocation(bill_id=bill_id, amount=amount, allocated_on=body.payment_date)
+            for bill_id, amount in wanted.items()
         ],
     )
     session.add(payment)
     session.flush()
     label = payment_label(payment)
 
+    # The bank or cash account gives the whole amount on one side, payables take it on the other.
     entry = JournalEntry(
         entry_date=payment.payment_date,
         description=f"Payment {label} to {vendor.name}"[:500],
@@ -136,15 +124,7 @@ def record_payment(
         source_type=SOURCE_TYPE,
         source_id=payment.id,
         created_by_id=actor.user_id,
-        lines=[
-            *(
-                JournalLine(line_no=number, account_id=account_id, debit=amount)
-                for number, (account_id, amount) in enumerate(payable_debits.items(), start=1)
-            ),
-            JournalLine(
-                line_no=len(payable_debits) + 1, account_id=source.id, credit=payment.amount
-            ),
-        ],
+        lines=_entry_lines(source.id, payment.amount, control_amounts),
     )
     session.add(entry)
     session.flush()
@@ -166,6 +146,82 @@ def record_payment(
         },
     )
     return payment
+
+
+def _entry_lines(
+    money_account_id: int, amount: Decimal, control_amounts: dict[int, Decimal]
+) -> list[JournalLine]:
+    """Money paid: debit accounts payable, credit the bank."""
+    return [
+        *(
+            JournalLine(line_no=number, account_id=account_id, debit=part)
+            for number, (account_id, part) in enumerate(control_amounts.items(), start=1)
+        ),
+        JournalLine(line_no=len(control_amounts) + 1, account_id=money_account_id, credit=amount),
+    ]
+
+
+def _require_posted(payment: VendorPayment) -> None:
+    if payment.status is not PaymentStatus.POSTED:
+        raise HTTPException(status.HTTP_409_CONFLICT, "This payment is void")
+
+
+def apply_payment(
+    session: Session, actor: Actor, payment: VendorPayment, wanted: dict[int, Decimal], on: date
+) -> None:
+    """Puts money left on a payment against the vendor's bills.
+
+    Nothing is posted to the ledger: the payment already reduced accounts payable.
+    """
+    _require_posted(payment)
+    vendor = get_vendor(session, payment.vendor_id)
+    bills = check_allocations(session, vendor, wanted, payment.amount - _allocated(payment))
+    existing = {allocation.bill_id: allocation for allocation in payment.allocations}
+    for bill_id, amount in wanted.items():
+        if bill_id in existing:
+            existing[bill_id].amount += amount
+        else:
+            payment.allocations.append(
+                BillAllocation(
+                    bill_id=bill_id,
+                    amount=amount,
+                    allocated_on=max(on, payment.payment_date),
+                )
+            )
+    session.flush()
+    audit(
+        session,
+        actor,
+        "vendor_payment.applied",
+        "vendor_payment",
+        payment.id,
+        {
+            "number": payment_label(payment),
+            "bills": {bill_label(bills[i]): f"{a:.4f}" for i, a in wanted.items()},
+        },
+    )
+
+
+def unapply_payment(session: Session, actor: Actor, payment: VendorPayment, bill_id: int) -> None:
+    """Takes a payment off one bill. The money stays with the vendor as credit."""
+    _require_posted(payment)
+    allocation = next((a for a in payment.allocations if a.bill_id == bill_id), None)
+    if allocation is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "This payment is not against that bill")
+    audit(
+        session,
+        actor,
+        "vendor_payment.unapplied",
+        "vendor_payment",
+        payment.id,
+        {
+            "number": payment_label(payment),
+            "bill_id": bill_id,
+            "amount": f"{allocation.amount:.4f}",
+        },
+    )
+    payment.allocations.remove(allocation)
+    session.flush()
 
 
 def void_payment(session: Session, actor: Actor, payment: VendorPayment, on: date) -> VendorPayment:
@@ -192,7 +248,7 @@ def void_payment(session: Session, actor: Actor, payment: VendorPayment, on: dat
 # --- Reading -------------------------------------------------------------------------
 
 
-def _summary_fields(payment: VendorPayment, vendor_name: str) -> dict:  # type: ignore[type-arg]
+def _summary_fields(payment: VendorPayment, vendor_name: str, allocated: Decimal) -> dict:  # type: ignore[type-arg]
     return {
         "id": payment.id,
         "number": payment.number,
@@ -201,6 +257,9 @@ def _summary_fields(payment: VendorPayment, vendor_name: str) -> dict:  # type: 
         "vendor_name": vendor_name,
         "payment_date": payment.payment_date,
         "amount": payment.amount,
+        "unallocated": payment.amount - allocated
+        if payment.status is PaymentStatus.POSTED
+        else ZERO,
         "reference": payment.reference,
     }
 
@@ -211,7 +270,7 @@ def to_payment_out(session: Session, payment: VendorPayment) -> PaymentOut:
     bill_ids = [allocation.bill_id for allocation in payment.allocations]
     numbers = dict(session.execute(select(Bill.id, Bill.number).where(Bill.id.in_(bill_ids))).all())
     return PaymentOut(
-        **_summary_fields(payment, vendor.name),
+        **_summary_fields(payment, vendor.name, _allocated(payment)),
         payment_account_id=source.id,
         payment_account_name=f"{source.code} {source.name}",
         notes=payment.notes,
@@ -244,12 +303,22 @@ def list_payments(
     ).all()
     vendor_ids = {payment.vendor_id for payment in payments}
     names: dict[int, str] = {}
-    if vendor_ids:
+    allocated: dict[int, Decimal] = {}
+    if payments:
         names = dict(
             session.execute(select(Vendor.id, Vendor.name).where(Vendor.id.in_(vendor_ids))).all()
         )
+        allocated = dict(
+            session.execute(
+                select(BillAllocation.payment_id, func.sum(BillAllocation.amount))
+                .where(BillAllocation.payment_id.in_([payment.id for payment in payments]))
+                .group_by(BillAllocation.payment_id)
+            ).all()
+        )
     items = [
-        PaymentSummaryOut(**_summary_fields(payment, names[payment.vendor_id]))
+        PaymentSummaryOut(
+            **_summary_fields(payment, names[payment.vendor_id], allocated.get(payment.id, ZERO))
+        )
         for payment in payments
     ]
     return items, total

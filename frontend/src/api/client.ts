@@ -84,11 +84,13 @@ interface ApiOptions {
   auth?: boolean
   /** Extra request headers, such as Idempotency-Key. */
   headers?: Record<string, string>
+  /** "blob" for a file, such as a PDF. The default reads the response as JSON. */
+  responseType?: 'json' | 'blob'
 }
 
 /** Calls the LedgerNest API under /api and returns the parsed JSON body. */
 export async function apiFetch<T>(path: string, options: ApiOptions = {}): Promise<T> {
-  const { method = 'GET', body, auth = true, headers: extraHeaders } = options
+  const { method = 'GET', body, auth = true, headers: extraHeaders, responseType } = options
 
   const send = () => {
     const headers: Record<string, string> = { Accept: 'application/json', ...extraHeaders }
@@ -117,5 +119,16 @@ export async function apiFetch<T>(path: string, options: ApiOptions = {}): Promi
 
   if (!response.ok) throw await errorFrom(response)
   if (response.status === 204) return undefined as T
+  if (responseType === 'blob') return (await response.blob()) as T
   return (await response.json()) as T
+}
+
+/** Fetches a file from the API, such as an invoice PDF, and saves it. */
+export async function apiDownload(path: string, filename: string): Promise<void> {
+  const blob = await apiFetch<Blob>(path, { responseType: 'blob' })
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(blob)
+  link.download = filename
+  link.click()
+  URL.revokeObjectURL(link.href)
 }

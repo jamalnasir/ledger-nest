@@ -1,5 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import {
+  Alert,
   Badge,
   Button,
   Group,
@@ -18,11 +19,18 @@ import { useForm } from 'react-hook-form'
 import { z } from 'zod'
 
 import { apiFetch } from '../../api/client.ts'
-import { type Member, type Role, ROLES } from '../../api/types.ts'
+import {
+  type Invitation,
+  type InvitationCreated,
+  type Member,
+  type Role,
+  ROLES,
+} from '../../api/types.ts'
 import { FormError } from '../../components/FormError.tsx'
 import { useAuth, useOrganisation } from '../auth/auth-context.ts'
 
 const MEMBERS = '/organisations/current/members'
+const INVITATIONS = '/organisations/current/invitations'
 
 const addSchema = z.object({
   email: z.email('Enter a valid email address'),
@@ -40,19 +48,34 @@ export function MembersPage() {
 
   const [removing, setRemoving] = useState<Member | null>(null)
   const members = useQuery({ queryKey, queryFn: () => apiFetch<Member[]>(MEMBERS) })
-  const refresh = () => queryClient.invalidateQueries({ queryKey })
+  const invitationsKey = ['invitations', organisation.id]
+  const invitations = useQuery({
+    queryKey: invitationsKey,
+    queryFn: () => apiFetch<Invitation[]>(INVITATIONS),
+  })
+  const refresh = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey }),
+      queryClient.invalidateQueries({ queryKey: invitationsKey }),
+    ])
 
   const addForm = useForm({
     resolver: zodResolver(addSchema),
     defaultValues: { email: '', role: 'viewer' as Role },
   })
   const add = useMutation({
+    // An invitation works whether or not the person has an account yet.
     mutationFn: (values: z.infer<typeof addSchema>) =>
-      apiFetch<Member>(MEMBERS, { method: 'POST', body: values }),
+      apiFetch<InvitationCreated>(INVITATIONS, { method: 'POST', body: values }),
     onSuccess: () => {
       addForm.reset()
       return refresh()
     },
+  })
+  const revoke = useMutation({
+    mutationFn: (invitation: Invitation) =>
+      apiFetch(`${INVITATIONS}/${invitation.id}`, { method: 'DELETE' }),
+    onSuccess: refresh,
   })
   const changeRole = useMutation({
     mutationFn: ({ id, role }: { id: number; role: Role }) =>
@@ -81,8 +104,8 @@ export function MembersPage() {
           <FormError error={add.error} />
           <Group align="flex-start">
             <TextInput
-              label="Add a person by email"
-              description="They need a LedgerNest account first."
+              label="Invite a person by email"
+              description="They get a link to join, with or without an account."
               type="email"
               w={300}
               error={addForm.formState.errors.email?.message}
@@ -90,11 +113,56 @@ export function MembersPage() {
             />
             <NativeSelect label="Role" data={assignableRoles} {...addForm.register('role')} />
             <Button type="submit" mt={25} loading={add.isPending}>
-              Add
+              Send invitation
             </Button>
           </Group>
+          {add.data && (
+            <Alert color={add.data.delivery_configured ? 'green' : 'yellow'} variant="light">
+              {add.data.delivery_configured
+                ? `An invitation was sent to ${add.data.email}. You can also pass on this link yourself:`
+                : `This server is not set up to send email, so nothing was sent to ${add.data.email}. Pass on this link yourself:`}
+              <Text mt="xs" style={{ wordBreak: 'break-all' }} ff="monospace" size="sm">
+                {add.data.accept_url}
+              </Text>
+              <Text size="sm" mt="xs">
+                The link works for 7 days and is not shown again.
+              </Text>
+            </Alert>
+          )}
         </Stack>
       </form>
+
+      <FormError error={invitations.error ?? revoke.error} />
+      {invitations.data && invitations.data.length > 0 && (
+        <div>
+          <Text fw={600}>Invitations not yet accepted</Text>
+          <Table verticalSpacing="xs" maw={640}>
+            <Table.Tbody>
+              {invitations.data.map((invitation) => (
+                <Table.Tr key={invitation.id}>
+                  <Table.Td>{invitation.email}</Table.Td>
+                  <Table.Td>{invitation.role}</Table.Td>
+                  <Table.Td c="dimmed">
+                    until {new Date(invitation.expires_at).toLocaleDateString()}
+                  </Table.Td>
+                  <Table.Td ta="right">
+                    <Button
+                      variant="subtle"
+                      color="red"
+                      size="compact-sm"
+                      aria-label={`Revoke the invitation to ${invitation.email}`}
+                      loading={revoke.isPending && revoke.variables?.id === invitation.id}
+                      onClick={() => revoke.mutate(invitation)}
+                    >
+                      Revoke
+                    </Button>
+                  </Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+        </div>
+      )}
 
       <FormError error={members.error ?? changeRole.error} />
       {members.isPending && <Loader aria-label="Loading members" />}

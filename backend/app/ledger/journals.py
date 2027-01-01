@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.core.db import utcnow_seconds
 from app.ledger.accounts import has_children
 from app.ledger.common import Actor, audit
+from app.ledger.documents import money_places, round_money
 from app.ledger.models import (
     Account,
     DocumentSequence,
@@ -29,6 +30,7 @@ from app.ledger.schemas import (
     JournalLineIn,
     JournalLineOut,
 )
+from app.tenancy.models import Tenant
 
 JOURNAL_SEQUENCE = "journal_entry"
 # What `JournalEntry.source_type` can hold, with the words used for it in messages.
@@ -83,17 +85,69 @@ def _check_accounts_exist(session: Session, lines: list[JournalLineIn]) -> None:
         )
 
 
-def _build_lines(lines: list[JournalLineIn]) -> list[JournalLine]:
-    return [
+def _currency(session: Session, tenant_id: int, body: JournalEntryIn) -> tuple[str | None, int]:
+    """The entry's foreign currency (None for the organisation's own) and the number of
+    decimal places amounts in the organisation's currency are rounded to.
+    """
+    tenant = session.get(Tenant, tenant_id)
+    base = tenant.base_currency if tenant else "USD"
+    if body.currency is None or body.currency == base:
+        return None, money_places(base)
+    if body.exchange_rate is None:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"Enter the exchange rate: what 1 {body.currency} is worth in {base}",
+        )
+    return body.currency, money_places(base)
+
+
+def _build_lines(
+    lines: list[JournalLineIn], rate: Decimal | None = None, places: int = 2
+) -> list[JournalLine]:
+    """The lines of an entry. With `rate`, the amounts given are in a foreign currency:
+    they are kept as they are and also converted to the organisation's currency.
+    """
+    if rate is None:
+        return [
+            JournalLine(
+                line_no=number,
+                account_id=line.account_id,
+                description=line.description or None,
+                debit=line.debit,
+                credit=line.credit,
+            )
+            for number, line in enumerate(lines, start=1)
+        ]
+    built = [
         JournalLine(
             line_no=number,
             account_id=line.account_id,
             description=line.description or None,
-            debit=line.debit,
-            credit=line.credit,
+            debit=round_money(line.debit * rate, places),
+            credit=round_money(line.credit * rate, places),
+            foreign_debit=line.debit,
+            foreign_credit=line.credit,
         )
         for number, line in enumerate(lines, start=1)
     ]
+    if any(line.debit == 0 and line.credit == 0 for line in built):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "At this exchange rate one of the lines is worth nothing. Check the rate.",
+        )
+    # An entry that balances in its own currency must balance in the organisation's too.
+    # Rounding each line can leave the two sides a fraction apart. The side with more
+    # lines is where the rounding added up, so its largest line takes the difference.
+    foreign_gap = sum((line.foreign_debit - line.foreign_credit for line in built), Decimal(0))
+    gap = sum((line.debit - line.credit for line in built), Decimal(0))
+    if foreign_gap == 0 and gap != 0:
+        debits = [line for line in built if line.debit > 0]
+        credits = [line for line in built if line.credit > 0]
+        if len(credits) >= len(debits):
+            max(credits, key=lambda line: line.credit).credit += gap
+        else:
+            max(debits, key=lambda line: line.debit).debit -= gap
+    return built
 
 
 def create_draft(
@@ -105,14 +159,18 @@ def create_draft(
     idempotency_hash: str | None = None,
 ) -> JournalEntry:
     _check_accounts_exist(session, body.lines)
+    currency, places = _currency(session, actor.tenant_id, body)
+    rate = body.exchange_rate if currency else None
     entry = JournalEntry(
         entry_date=body.entry_date,
         description=body.description,
         reference=body.reference or None,
+        currency=currency,
+        exchange_rate=rate,
         created_by_id=actor.user_id,
         idempotency_key=idempotency_key,
         idempotency_hash=idempotency_hash,
-        lines=_build_lines(body.lines),
+        lines=_build_lines(body.lines, rate, places),
     )
     session.add(entry)
     session.flush()
@@ -130,13 +188,17 @@ def _require_draft(entry: JournalEntry) -> None:
 def update_draft(session: Session, entry: JournalEntry, body: JournalEntryIn) -> JournalEntry:
     _require_draft(entry)
     _check_accounts_exist(session, body.lines)
+    currency, places = _currency(session, entry.tenant_id, body)
+    rate = body.exchange_rate if currency else None
     entry.entry_date = body.entry_date
     entry.description = body.description
     entry.reference = body.reference or None
+    entry.currency = currency
+    entry.exchange_rate = rate
     # Remove the old lines first, so the new ones can reuse their line numbers.
     entry.lines.clear()
     session.flush()
-    entry.lines.extend(_build_lines(body.lines))
+    entry.lines.extend(_build_lines(body.lines, rate, places))
     session.flush()
     return entry
 
@@ -167,6 +229,15 @@ def post_entry(
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, "An entry needs at least two lines"
         )
+    if entry.currency is not None:
+        foreign_debit = sum((line.foreign_debit for line in entry.lines), Decimal(0))
+        foreign_credit = sum((line.foreign_credit for line in entry.lines), Decimal(0))
+        if foreign_debit != foreign_credit:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                f"The entry does not balance: debits are {entry.currency} {foreign_debit:.2f} "
+                f"and credits are {entry.currency} {foreign_credit:.2f}",
+            )
     debit, credit = _totals(entry)
     if debit != credit:
         raise HTTPException(
@@ -280,6 +351,9 @@ def reverse_entry(
         closes_fiscal_year_id=entry.closes_fiscal_year_id,
         source_type=entry.source_type,
         source_id=entry.source_id,
+        # A reversal cancels the original at the original's rate, whatever today's is.
+        currency=entry.currency,
+        exchange_rate=entry.exchange_rate,
         created_by_id=actor.user_id,
         lines=[
             JournalLine(
@@ -288,6 +362,8 @@ def reverse_entry(
                 description=line.description,
                 debit=line.credit,
                 credit=line.debit,
+                foreign_debit=line.foreign_credit,
+                foreign_credit=line.foreign_debit,
             )
             for line in entry.lines
         ],
@@ -314,6 +390,8 @@ def _summary_fields(entry: JournalEntry, total: Decimal, reversal_id: int | None
         "is_closing": entry.closes_fiscal_year_id is not None,
         "source_type": entry.source_type,
         "source_id": entry.source_id,
+        "currency": entry.currency,
+        "exchange_rate": entry.exchange_rate,
         "created_at": entry.created_at,
         "posted_at": entry.posted_at,
     }
@@ -339,6 +417,8 @@ def to_entry_out(session: Session, entry: JournalEntry) -> JournalEntryOut:
                 description=line.description,
                 debit=line.debit,
                 credit=line.credit,
+                foreign_debit=line.foreign_debit,
+                foreign_credit=line.foreign_credit,
             )
             for line in entry.lines
         ],

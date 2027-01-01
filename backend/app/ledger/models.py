@@ -15,6 +15,7 @@ from sqlalchemy import (
     ForeignKey,
     ForeignKeyConstraint,
     Index,
+    Numeric,
     String,
     UniqueConstraint,
     event,
@@ -48,6 +49,14 @@ class AccountType(enum.StrEnum):
         return self in (AccountType.ASSET, AccountType.EXPENSE)
 
 
+class CashFlowSection(enum.StrEnum):
+    """Where a change in an account's balance goes on the cash flow statement."""
+
+    OPERATING = "operating"  # day-to-day trading: receivables, payables, tax
+    INVESTING = "investing"  # buying and selling things kept for years, such as equipment
+    FINANCING = "financing"  # money from and to owners and lenders
+
+
 class Account(IdMixin, TenantScoped, TimestampMixin, Base):
     """One account in a tenant's chart of accounts.
 
@@ -70,6 +79,8 @@ class Account(IdMixin, TenantScoped, TimestampMixin, Base):
     type: Mapped[AccountType] = mapped_column(str_enum(AccountType))
     parent_id: Mapped[int | None] = mapped_column(BigId)
     is_active: Mapped[bool] = mapped_column(default=True)
+    # Empty: operating for assets and liabilities, financing for equity.
+    cash_flow: Mapped[CashFlowSection | None] = mapped_column(str_enum(CashFlowSection))
 
 
 class FiscalYear(IdMixin, TenantScoped, TimestampMixin, Base):
@@ -161,6 +172,10 @@ class JournalEntry(IdMixin, TenantScoped, Base):
     # undoes it. Such an entry is reversed by voiding its document, not by hand.
     source_type: Mapped[str | None] = mapped_column(String(30))
     source_id: Mapped[int | None] = mapped_column(BigId)
+    # Set on an entry made in another currency than the organisation's own: the currency,
+    # and how many units of the organisation's currency one unit of it was worth.
+    currency: Mapped[str | None] = mapped_column(String(3))
+    exchange_rate: Mapped[Decimal | None] = mapped_column(Numeric(18, 8))
     # A client-chosen key: sending the same request twice creates one entry, not two.
     idempotency_key: Mapped[str | None] = mapped_column(String(100))
     idempotency_hash: Mapped[str | None] = mapped_column(String(64))
@@ -205,6 +220,10 @@ class JournalLine(IdMixin, TenantScoped, Base):
     description: Mapped[str | None] = mapped_column(String(255))
     debit: Mapped[Money] = mapped_column(default=Decimal(0))
     credit: Mapped[Money] = mapped_column(default=Decimal(0))
+    # The amounts in the entry's own currency, when that is not the organisation's.
+    # `debit` and `credit` always hold the organisation's currency, which reports add up.
+    foreign_debit: Mapped[Money] = mapped_column(default=Decimal(0))
+    foreign_credit: Mapped[Money] = mapped_column(default=Decimal(0))
 
     entry: Mapped[JournalEntry] = relationship(
         primaryjoin="JournalLine.entry_id == JournalEntry.id",

@@ -36,6 +36,7 @@ const schema = z.object({
   name: z.string().trim().min(1, 'Enter a name').max(200),
   type: z.enum(['asset', 'liability', 'equity', 'income', 'expense']),
   parent_id: z.string(),
+  cash_flow: z.string(),
   is_active: z.boolean(),
 })
 type FormValues = z.infer<typeof schema>
@@ -186,6 +187,7 @@ function AccountForm({ account, accounts, onDone }: AccountFormProps) {
       name: account?.name ?? '',
       type: account?.type ?? 'asset',
       parent_id: account?.parent_id ? String(account.parent_id) : '',
+      cash_flow: account?.cash_flow ?? '',
       is_active: account?.is_active ?? true,
     },
   })
@@ -198,6 +200,7 @@ function AccountForm({ account, accounts, onDone }: AccountFormProps) {
         code: values.code,
         name: values.name,
         parent_id: values.parent_id ? Number(values.parent_id) : null,
+        cash_flow: values.cash_flow || null,
       }
       return account
         ? apiFetch(`/ledger/accounts/${account.id}`, {
@@ -239,6 +242,22 @@ function AccountForm({ account, accounts, onDone }: AccountFormProps) {
           ]}
           {...form.register('parent_id')}
         />
+        {type !== 'income' && type !== 'expense' && (
+          <NativeSelect
+            label="On the cash flow statement"
+            description="Where a change in this account's balance is shown."
+            data={[
+              {
+                value: '',
+                label: type === 'equity' ? 'Default (financing)' : 'Default (operating)',
+              },
+              { value: 'operating', label: 'Operating: day-to-day trading' },
+              { value: 'investing', label: 'Investing: equipment and other long-term assets' },
+              { value: 'financing', label: 'Financing: owners and lenders' },
+            ]}
+            {...form.register('cash_flow')}
+          />
+        )}
         {account && (
           <Checkbox
             label="Active"

@@ -27,6 +27,8 @@ export interface SalesSettings {
 }
 
 export type InvoiceStatus = 'draft' | 'posted' | 'void'
+/** A credit note is an invoice the other way round: it reduces what the customer owes. */
+export type InvoiceKind = 'invoice' | 'credit_note'
 
 export interface InvoiceLine {
   id: number
@@ -43,6 +45,7 @@ export interface InvoiceLine {
 
 export interface InvoiceSummary {
   id: number
+  kind: InvoiceKind
   number: number | null
   status: InvoiceStatus
   customer_id: number
@@ -54,7 +57,9 @@ export interface InvoiceSummary {
   tax_total: string
   total: string
   amount_paid: string
-  /** What is still owed; zero for a draft or a void invoice. */
+  /** On an invoice: credit notes applied to it. On a credit note: how much is applied. */
+  amount_credited: string
+  /** On an invoice: what is still owed. On a credit note: the credit not yet applied. */
   balance: string
 }
 
@@ -65,14 +70,25 @@ export interface InvoicePayment {
   amount: string
 }
 
+/** On an invoice: a credit note applied to it. On a credit note: an invoice it settles. */
+export interface InvoiceCredit {
+  invoice_id: number
+  number: number | null
+  allocated_on: string
+  amount: string
+}
+
 export interface Invoice extends InvoiceSummary {
   notes: string | null
   journal_entry_id: number | null
   created_at: string
   posted_at: string | null
   voided_at: string | null
+  /** When it was last emailed to the customer. */
+  sent_at: string | null
   lines: InvoiceLine[]
   payments: InvoicePayment[]
+  credits: InvoiceCredit[]
 }
 
 export interface InvoicePage {
@@ -90,6 +106,8 @@ export interface PaymentSummary {
   customer_name: string
   payment_date: string
   amount: string
+  /** The part not put against any invoice: credit on the customer's account. */
+  unallocated: string
   reference: string | null
 }
 
@@ -108,6 +126,27 @@ export interface PaymentPage {
   total: number
 }
 
+export interface CustomerStatementLine {
+  line_date: string
+  kind: 'invoice' | 'credit_note' | 'payment'
+  document_id: number
+  number: number
+  reference: string | null
+  /** Positive adds to what the customer owes; negative takes away. */
+  amount: string
+  balance: string
+}
+
+export interface CustomerStatement {
+  customer_id: number
+  customer_name: string
+  date_from: string
+  date_to: string
+  opening_balance: string
+  lines: CustomerStatementLine[]
+  closing_balance: string
+}
+
 export interface AgedRow {
   customer_id: number
   customer_name: string
@@ -116,6 +155,8 @@ export interface AgedRow {
   days_31_60: string
   days_61_90: string
   over_90: string
+  /** Credit not yet applied to an invoice. It reduces the total. */
+  credit: string
   total: string
 }
 

@@ -9,9 +9,10 @@ from app.audit.service import RequestInfo, RequestInfoDep
 from app.core.db import utcnow
 from app.ledger.common import Actor
 from app.purchases import bills, payments, reports, settings, vendors
-from app.purchases.models import BillStatus
+from app.purchases.models import BillKind, BillStatus
 from app.purchases.schemas import (
     AgedPayablesOut,
+    ApplyIn,
     BillCreateIn,
     BillIn,
     BillOut,
@@ -22,6 +23,7 @@ from app.purchases.schemas import (
     PaymentPageOut,
     PurchaseSettingsIn,
     PurchaseSettingsOut,
+    UnapplyIn,
     VendorIn,
     VendorOut,
     VoidIn,
@@ -113,13 +115,16 @@ def _require_accountant(access: TenantAccess) -> None:
 @router.get("/bills", response_model=BillPageOut)
 def list_bills(
     access: TenantAccessDep,
+    kind: BillKind | None = None,
     bill_status: Annotated[BillStatus | None, Query(alias="status")] = None,
     vendor_id: int | None = None,
     limit: Limit = 50,
     offset: Offset = 0,
 ) -> BillPageOut:
+    """Bills and vendor credits; `kind` shows only one of the two."""
     items, total = bills.list_bills(
         access.session,
+        kind=kind,
         bill_status=bill_status,
         vendor_id=vendor_id,
         limit=limit,
@@ -130,7 +135,7 @@ def list_bills(
 
 @router.post("/bills", response_model=BillOut, status_code=status.HTTP_201_CREATED)
 def create_bill(body: BillCreateIn, access: ClerkAccess, info: RequestInfoDep) -> BillOut:
-    """Creates a draft bill, or with `post: true` a posted one."""
+    """Creates a draft bill or vendor credit, or with `post: true` a posted one."""
     if body.post:
         _require_accountant(access)
     actor = _actor(access, info)
@@ -180,6 +185,34 @@ def void_bill(
     bills.void_bill(access.session, _actor(access, info), bill, body.entry_date)
     access.session.commit()
     return bills.to_bill_out(access.session, bill)
+
+
+def _wanted(body: ApplyIn) -> dict[int, Decimal]:
+    return {allocation.bill_id: allocation.amount for allocation in body.allocations}
+
+
+@router.post("/bills/{bill_id}/apply", response_model=BillOut)
+def apply_vendor_credit(
+    bill_id: int, body: ApplyIn, access: AccountantAccess, info: RequestInfoDep
+) -> BillOut:
+    """Puts a posted vendor credit against the vendor's bills."""
+    vendor_credit = bills.get_bill(access.session, bill_id, lock=True)
+    bills.apply_credit(
+        access.session, _actor(access, info), vendor_credit, _wanted(body), utcnow().date()
+    )
+    access.session.commit()
+    return bills.to_bill_out(access.session, vendor_credit)
+
+
+@router.post("/bills/{bill_id}/unapply", response_model=BillOut)
+def unapply_vendor_credit(
+    bill_id: int, body: UnapplyIn, access: AccountantAccess, info: RequestInfoDep
+) -> BillOut:
+    """Takes a vendor credit off one bill."""
+    vendor_credit = bills.get_bill(access.session, bill_id, lock=True)
+    bills.unapply_credit(access.session, _actor(access, info), vendor_credit, body.bill_id)
+    access.session.commit()
+    return bills.to_bill_out(access.session, vendor_credit)
 
 
 # --- Payments made -------------------------------------------------------------------
@@ -248,6 +281,30 @@ def record_payment(
 @router.get("/payments/{payment_id}", response_model=PaymentOut)
 def get_payment(payment_id: int, access: TenantAccessDep) -> PaymentOut:
     return payments.to_payment_out(access.session, payments.get_payment(access.session, payment_id))
+
+
+@router.post("/payments/{payment_id}/apply", response_model=PaymentOut)
+def apply_payment(
+    payment_id: int, body: ApplyIn, access: AccountantAccess, info: RequestInfoDep
+) -> PaymentOut:
+    """Puts money left on a payment against the vendor's bills."""
+    payment = payments.get_payment(access.session, payment_id, lock=True)
+    payments.apply_payment(
+        access.session, _actor(access, info), payment, _wanted(body), utcnow().date()
+    )
+    access.session.commit()
+    return payments.to_payment_out(access.session, payment)
+
+
+@router.post("/payments/{payment_id}/unapply", response_model=PaymentOut)
+def unapply_payment(
+    payment_id: int, body: UnapplyIn, access: AccountantAccess, info: RequestInfoDep
+) -> PaymentOut:
+    """Takes a payment off one bill; the money stays with the vendor as credit."""
+    payment = payments.get_payment(access.session, payment_id, lock=True)
+    payments.unapply_payment(access.session, _actor(access, info), payment, body.bill_id)
+    access.session.commit()
+    return payments.to_payment_out(access.session, payment)
 
 
 @router.post("/payments/{payment_id}/void", response_model=PaymentOut)

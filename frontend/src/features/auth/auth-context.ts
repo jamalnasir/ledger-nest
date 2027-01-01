@@ -6,8 +6,11 @@ export interface RegisterInput {
   email: string
   password: string
   full_name: string
-  organisation_name: string
-  base_currency: string
+  /** Left out when the account is created from an invitation. */
+  organisation_name?: string
+  base_currency?: string
+  /** The token of an invitation link: the account joins that organisation. */
+  invitation_token?: string
 }
 
 export interface AuthState {

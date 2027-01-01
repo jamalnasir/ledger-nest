@@ -17,6 +17,8 @@ from sqlalchemy.orm import Session
 from app.audit.service import record_audit
 from app.auth.models import RefreshToken, User
 from app.auth.security import hash_password
+from app.banking import accounts as bank_accounts
+from app.banking.schemas import BankAccountIn
 from app.core.config import get_settings
 from app.core.db import SessionFactory, get_engine, utcnow
 from app.ledger import journals
@@ -173,6 +175,12 @@ def _add_sample_entries(session: Session, actor: Actor) -> None:
                     journals.post_entry(session, actor, journals.create_draft(session, actor, body))
                 _add_sample_sales(session, actor, accounts, today)
                 _add_sample_purchases(session, actor, accounts, today)
+                # A bank account, so the dashboard and the cash flow statement have cash.
+                bank_accounts.create_bank_account(
+                    session,
+                    actor,
+                    BankAccountIn(name="Main bank account", account_id=accounts["1010"]),
+                )
         except (HTTPException, KeyError):
             # The demo chart or periods were changed by hand; leave the ledger as it is.
             return
@@ -220,6 +228,9 @@ def sync_demo_data(session: Session) -> str:
             session.add(account)
             session.flush()
         account.is_active = True
+        # Demo addresses receive no mail, so there is nothing to confirm.
+        if account.email_verified_at is None:
+            account.email_verified_at = utcnow()
         membership = session.scalar(
             select(Membership).where(
                 Membership.tenant_id == tenant.id, Membership.user_id == account.id

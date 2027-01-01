@@ -44,7 +44,7 @@ export function PaymentListPage() {
       {payments.isPending && <Loader aria-label="Loading payments" />}
       {payments.data?.items.length === 0 && <Text c="dimmed">No payments yet.</Text>}
       {payments.data && payments.data.items.length > 0 && (
-        <Table.ScrollContainer minWidth={640}>
+        <Table.ScrollContainer minWidth={720}>
           <Table verticalSpacing="sm" highlightOnHover>
             <Table.Thead>
               <Table.Tr>
@@ -53,6 +53,7 @@ export function PaymentListPage() {
                 <Table.Th>Date</Table.Th>
                 <Table.Th>Reference</Table.Th>
                 <Table.Th ta="right">Amount</Table.Th>
+                <Table.Th ta="right">On account</Table.Th>
                 <Table.Th>Status</Table.Th>
               </Table.Tr>
             </Table.Thead>
@@ -69,6 +70,11 @@ export function PaymentListPage() {
                   <Table.Td>{payment.reference}</Table.Td>
                   <Table.Td ta="right">
                     {formatMoney(payment.amount, organisation.base_currency)}
+                  </Table.Td>
+                  <Table.Td ta="right">
+                    {Number(payment.unallocated) > 0
+                      ? formatMoney(payment.unallocated, organisation.base_currency)
+                      : ''}
                   </Table.Td>
                   <Table.Td>
                     <Badge color={payment.status === 'posted' ? 'green' : 'red'} variant="light">

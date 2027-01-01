@@ -4,13 +4,18 @@ from typing import Annotated, Self
 
 from pydantic import BaseModel, Field, PlainSerializer, StringConstraints, model_validator
 
-from app.ledger.models import AccountType, EntryStatus, PeriodStatus
+from app.ledger.models import AccountType, CashFlowSection, EntryStatus, PeriodStatus
 
 # Amounts are DECIMAL(19, 4) and travel as strings in JSON, so they are never rounded
 # through a binary float.
 Amount = Annotated[Decimal, Field(ge=0, max_digits=19, decimal_places=4)]
 # Amounts going out always carry four decimal places, whatever the database returned.
 MoneyOut = Annotated[Decimal, PlainSerializer(lambda value: f"{value:.4f}", return_type=str)]
+
+# Exchange rates go out without trailing zeros: "1.0837", not "1.08370000".
+RateOut = Annotated[
+    Decimal, PlainSerializer(lambda value: format(value.normalize(), "f"), return_type=str)
+]
 
 AccountCode = Annotated[
     str,
@@ -31,6 +36,8 @@ class AccountOut(BaseModel):
     type: AccountType
     parent_id: int | None
     is_active: bool
+    # Where the account goes on the cash flow statement; None is the default for its type.
+    cash_flow: CashFlowSection | None
 
 
 class AccountCreateIn(BaseModel):
@@ -38,6 +45,7 @@ class AccountCreateIn(BaseModel):
     name: Name
     type: AccountType
     parent_id: int | None = None
+    cash_flow: CashFlowSection | None = None
 
 
 class AccountUpdateIn(BaseModel):
@@ -45,6 +53,7 @@ class AccountUpdateIn(BaseModel):
     name: Name
     parent_id: int | None = None
     is_active: bool = True
+    cash_flow: CashFlowSection | None = None
 
 
 # --- Financial years and periods -----------------------------------------------------
@@ -101,6 +110,10 @@ class JournalEntryIn(BaseModel):
     reference: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)] | None = (
         None
     )
+    # For an entry in another currency than the organisation's: the currency of the
+    # amounts on the lines, and what one unit of it is worth in the organisation's currency.
+    currency: Annotated[str, StringConstraints(pattern=r"^[A-Z]{3}$")] | None = None
+    exchange_rate: Annotated[Decimal, Field(gt=0, max_digits=18, decimal_places=8)] | None = None
     lines: list[JournalLineIn] = Field(min_length=1, max_length=500)
 
 
@@ -124,6 +137,9 @@ class JournalLineOut(BaseModel):
     description: str | None
     debit: MoneyOut
     credit: MoneyOut
+    # In the entry's own currency; zero unless the entry is in a foreign currency.
+    foreign_debit: MoneyOut
+    foreign_credit: MoneyOut
 
 
 class JournalEntrySummaryOut(BaseModel):
@@ -141,6 +157,9 @@ class JournalEntrySummaryOut(BaseModel):
     # The document that posted this entry ("invoice" or "customer_payment"), if any.
     source_type: str | None
     source_id: int | None
+    # None for an entry in the organisation's own currency.
+    currency: str | None
+    exchange_rate: RateOut | None
     created_at: datetime
     posted_at: datetime | None
 

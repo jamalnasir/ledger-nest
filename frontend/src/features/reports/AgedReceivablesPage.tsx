@@ -6,8 +6,9 @@ import { Link } from 'react-router'
 import { apiFetch } from '../../api/client.ts'
 import type { AgedReceivables, AgedRow } from '../../api/sales-types.ts'
 import { FormError } from '../../components/FormError.tsx'
+import { ReportActions } from '../../components/ReportActions.tsx'
+import { csvAmount, downloadCsv } from '../../utils/csv.ts'
 import { todayIso } from '../../utils/dates.ts'
-import { toUnits } from '../../utils/decimal.ts'
 import { formatMoney } from '../../utils/money.ts'
 import { useOrganisation } from '../auth/auth-context.ts'
 import { useSalesKey } from '../sales/sales-api.ts'
@@ -18,6 +19,7 @@ const COLUMNS: { key: Exclude<keyof AgedRow, 'customer_id' | 'customer_name'>; l
   { key: 'days_31_60', label: '31–60 days' },
   { key: 'days_61_90', label: '61–90 days' },
   { key: 'over_90', label: 'Over 90 days' },
+  { key: 'credit', label: 'Credit not applied' },
   { key: 'total', label: 'Total' },
 ]
 
@@ -31,9 +33,20 @@ export function AgedReceivablesPage() {
     queryFn: () => apiFetch<AgedReceivables>(`/sales/aged-receivables?as_of=${asOf}`),
     enabled: asOf !== '',
   })
+  // Amounts can be negative: a customer with more credit than open invoices.
   const money = (value: string) =>
-    toUnits(value) === 0n ? '' : formatMoney(value, organisation.base_currency)
+    Number(value) === 0 ? '' : formatMoney(value, organisation.base_currency)
   const data = report.data
+  const download = () => {
+    if (!data) return
+    downloadCsv(`aged-receivables-${asOf}.csv`, [
+      ['Customer', ...COLUMNS.map((column) => column.label)],
+      ...[...data.rows, data.totals].map((row) => [
+        row.customer_name,
+        ...COLUMNS.map((column) => csvAmount(row[column.key])),
+      ]),
+    ])
+  }
 
   return (
     <>
@@ -42,6 +55,7 @@ export function AgedReceivablesPage() {
           What each customer owes on a date, by how long past its due date each invoice is.
         </Text>
         <TextInput
+          className="no-print"
           label="As of"
           type="date"
           value={asOf}
@@ -49,11 +63,13 @@ export function AgedReceivablesPage() {
         />
       </Group>
 
+      <ReportActions onDownload={download} disabled={!data || data.rows.length === 0} />
+
       <FormError error={report.error} />
       {report.isPending && asOf !== '' && <Loader aria-label="Loading aged receivables" />}
       {data?.rows.length === 0 && <Text c="dimmed">No customer owed anything on this date.</Text>}
       {data && data.rows.length > 0 && (
-        <Table.ScrollContainer minWidth={820}>
+        <Table.ScrollContainer minWidth={920}>
           <Table verticalSpacing="sm">
             <Table.Thead>
               <Table.Tr>

@@ -41,6 +41,8 @@ export function PaymentFormPage() {
   const [vendorId, setVendorId] = useState(params.get('vendor') ?? '')
   const [paymentDate, setPaymentDate] = useState(todayIso)
   const [sourceId, setSourceId] = useState('')
+  // Empty: the payment is exactly what is put against the bills below.
+  const [received, setReceived] = useState('')
   const [reference, setReference] = useState('')
   const [notes, setNotes] = useState('')
   // What the user typed against each bill, by bill id.
@@ -71,7 +73,16 @@ export function PaymentFormPage() {
     return toUnits(value) > toUnits(bill.balance) ? 'More than is owed' : null
   }
   const total = bills.reduce((sum, bill) => sum + toUnits(amountFor(bill)), 0n)
-  const valid = total > 0n && bills.every((bill) => problemWith(bill) === null)
+  const receivedValid = received.trim() === '' || isAmount(received)
+  const amount = received.trim() === '' ? total : toUnits(received)
+  // What is not put against a bill stays with the vendor as credit: a prepayment.
+  const onAccount = amount - total
+  const valid =
+    vendorId !== '' &&
+    receivedValid &&
+    amount > 0n &&
+    onAccount >= 0n &&
+    bills.every((bill) => problemWith(bill) === null)
 
   const save = useMutation({
     mutationFn: () =>
@@ -81,7 +92,7 @@ export function PaymentFormPage() {
         body: {
           vendor_id: Number(vendorId),
           payment_date: paymentDate,
-          amount: fromUnits(total),
+          amount: fromUnits(amount),
           payment_account_id: Number(source),
           reference: reference.trim() || null,
           notes: notes.trim() || null,
@@ -143,6 +154,20 @@ export function PaymentFormPage() {
             ]}
           />
           <TextInput
+            label="Amount paid"
+            description="Empty: the total put against bills"
+            inputMode="decimal"
+            value={received}
+            onChange={(event) => setReceived(event.currentTarget.value)}
+            error={
+              !receivedValid
+                ? 'Use an amount like 1250.00'
+                : onAccount < 0n
+                  ? 'Less than is put against bills'
+                  : undefined
+            }
+          />
+          <TextInput
             label="Reference"
             description="Optional, such as a bank reference"
             maxLength={100}
@@ -155,7 +180,8 @@ export function PaymentFormPage() {
         {vendorId !== '' && open.isPending && <Loader aria-label="Loading bills" />}
         {open.data?.length === 0 && (
           <Alert color="blue" variant="light">
-            This vendor has no bills waiting for payment.
+            This vendor has no bills waiting for payment. Enter the amount paid to record a
+            prepayment.
           </Alert>
         )}
         {bills.length > 0 && (
@@ -217,12 +243,21 @@ export function PaymentFormPage() {
                       Pay all in full
                     </Button>
                   </Table.Td>
-                  <Table.Th ta="right">Payment</Table.Th>
+                  <Table.Th ta="right">Against bills</Table.Th>
                   <Table.Th ta="right">{money(fromUnits(total))}</Table.Th>
                 </Table.Tr>
               </Table.Tfoot>
             </Table>
           </Table.ScrollContainer>
+        )}
+
+        {vendorId !== '' && amount > 0n && (
+          <Text role="status">
+            Payment of <b>{money(fromUnits(amount))}</b>
+            {onAccount > 0n &&
+              `, of which ${money(fromUnits(onAccount))} stays with the vendor as credit`}
+            .
+          </Text>
         )}
 
         <Textarea

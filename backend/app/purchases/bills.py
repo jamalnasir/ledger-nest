@@ -1,4 +1,4 @@
-"""Bills from vendors: drafts, posting to the ledger and voiding."""
+"""Bills and vendor credits: drafts, posting to the ledger, voiding and credit."""
 
 from collections.abc import Iterable
 from datetime import date, timedelta
@@ -16,13 +16,17 @@ from app.ledger.models import Account, AccountType, JournalEntry, JournalLine
 from app.purchases.models import (
     Bill,
     BillAllocation,
+    BillKind,
     BillLine,
     BillStatus,
+    CreditAllocation,
     PaymentStatus,
     Vendor,
     VendorPayment,
 )
 from app.purchases.schemas import (
+    BillCreateIn,
+    BillCreditOut,
     BillIn,
     BillLineIn,
     BillLineOut,
@@ -34,12 +38,26 @@ from app.purchases.settings import payable_account
 from app.purchases.vendors import get_vendor
 from app.sales.models import TaxRate
 
-BILL_SEQUENCE = "bill"
 SOURCE_TYPE = "bill"
+ZERO = Decimal(0)
+# For each kind: the number sequence, the prefix of the number, and what to call it.
+KINDS: dict[BillKind, tuple[str, str, str]] = {
+    BillKind.BILL: ("bill", "BILL", "bill"),
+    BillKind.VENDOR_CREDIT: ("vendor_credit", "VC", "vendor credit"),
+}
 
 
 def bill_label(bill: Bill) -> str:
-    return document_label("BILL", bill.number)
+    return document_label(KINDS[bill.kind][1], bill.number)
+
+
+def _noun(bill: Bill) -> str:
+    return KINDS[bill.kind][2]
+
+
+def _increases_control_account(bill: Bill) -> bool:
+    """Whether posting adds to what we owe: a bill does, a vendor credit takes away."""
+    return bill.kind is BillKind.BILL
 
 
 def get_bill(session: Session, bill_id: int, *, lock: bool = False) -> Bill:
@@ -52,12 +70,15 @@ def get_bill(session: Session, bill_id: int, *, lock: bool = False) -> Bill:
     return bill
 
 
+# --- What has been settled -----------------------------------------------------------
+
+
 def paid_amounts(
     session: Session, bill_ids: Iterable[int] | None = None, *, as_of: date | None = None
 ) -> dict[int, Decimal]:
     """What has been paid on each bill, from payments that are not void.
 
-    With `as_of`, only payments dated on or before that day count.
+    With `as_of`, only money put against the bill on or before that day counts.
     """
     statement = (
         select(BillAllocation.bill_id, func.sum(BillAllocation.amount))
@@ -71,8 +92,71 @@ def paid_amounts(
             return {}
         statement = statement.where(BillAllocation.bill_id.in_(ids))
     if as_of is not None:
-        statement = statement.where(VendorPayment.payment_date <= as_of)
+        statement = statement.where(BillAllocation.allocated_on <= as_of)
     return {bill_id: amount for bill_id, amount in session.execute(statement)}
+
+
+def credited_amounts(
+    session: Session,
+    bill_ids: Iterable[int] | None = None,
+    *,
+    as_of: date | None = None,
+    by_vendor_credit: bool = False,
+) -> dict[int, Decimal]:
+    """Credit applied: to each bill, or with `by_vendor_credit` from each vendor credit.
+
+    A vendor credit with credit applied cannot be voided, so every allocation counts.
+    """
+    column = CreditAllocation.vendor_credit_id if by_vendor_credit else CreditAllocation.bill_id
+    statement = select(column, func.sum(CreditAllocation.amount)).group_by(column)
+    if bill_ids is not None:
+        ids = list(bill_ids)
+        if not ids:
+            return {}
+        statement = statement.where(column.in_(ids))
+    if as_of is not None:
+        statement = statement.where(CreditAllocation.allocated_on <= as_of)
+    return {document_id: amount for document_id, amount in session.execute(statement)}
+
+
+def check_allocations(
+    session: Session, vendor: Vendor, wanted: dict[int, Decimal], available: Decimal
+) -> dict[int, Bill]:
+    """Checks that `wanted` (amounts by bill) can be put against the vendor's bills.
+
+    Locks the bills, so two payments at once cannot both settle the same balance.
+    """
+    if sum(wanted.values(), ZERO) > available:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, f"Only {available:.2f} is available to put against bills"
+        )
+    bills = {
+        bill.id: bill
+        for bill in session.scalars(
+            select(Bill).where(Bill.id.in_(wanted)).order_by(Bill.id).with_for_update()
+        )
+    }
+    paid = paid_amounts(session, wanted)
+    credited = credited_amounts(session, wanted)
+    for bill_id, amount in wanted.items():
+        bill = bills.get(bill_id)
+        if bill is None or bill.vendor_id != vendor.id or bill.kind is not BillKind.BILL:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                f"One of the bills does not belong to {vendor.name}",
+            )
+        label = bill_label(bill)
+        if bill.status is not BillStatus.POSTED or bill.payable_account_id is None:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                f"Bill {label} is {bill.status.value}, so it cannot be paid",
+            )
+        owed = bill.total - paid.get(bill_id, ZERO) - credited.get(bill_id, ZERO)
+        if amount > owed:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, f"Bill {label} has only {owed:.2f} left to pay"
+            )
+    return bills
 
 
 # --- Drafts --------------------------------------------------------------------------
@@ -107,7 +191,7 @@ def _build_lines(session: Session, lines: list[BillLineIn], places: int) -> list
                     f"Line {number} uses an unknown tax rate",
                 )
         amount = round_money(line.quantity * line.unit_price, places)
-        percent = Decimal(0) if rate is None else rate.rate
+        percent = ZERO if rate is None else rate.rate
         built.append(
             BillLine(
                 line_no=number,
@@ -125,8 +209,8 @@ def _build_lines(session: Session, lines: list[BillLineIn], places: int) -> list
 
 
 def _set_totals(bill: Bill) -> None:
-    bill.subtotal = sum((line.amount for line in bill.lines), Decimal(0))
-    bill.tax_total = sum((line.tax_amount for line in bill.lines), Decimal(0))
+    bill.subtotal = sum((line.amount for line in bill.lines), ZERO)
+    bill.tax_total = sum((line.tax_amount for line in bill.lines), ZERO)
     bill.total = bill.subtotal + bill.tax_total
 
 
@@ -140,7 +224,10 @@ def _apply(session: Session, actor: Actor, bill: Bill, body: BillIn, *, new: boo
 
     bill.vendor_id = vendor.id
     bill.bill_date = body.bill_date
-    bill.due_date = body.due_date or body.bill_date + timedelta(days=vendor.payment_terms_days)
+    if bill.kind is BillKind.BILL:
+        bill.due_date = body.due_date or body.bill_date + timedelta(days=vendor.payment_terms_days)
+    else:
+        bill.due_date = body.bill_date  # nothing falls due on a vendor credit
     bill.reference = body.reference or None
     bill.notes = body.notes or None
     if new:
@@ -155,7 +242,8 @@ def _apply(session: Session, actor: Actor, bill: Bill, body: BillIn, *, new: boo
 
 
 def create_draft(session: Session, actor: Actor, body: BillIn) -> Bill:
-    bill = Bill(created_by_id=actor.user_id)
+    kind = body.kind if isinstance(body, BillCreateIn) else BillKind.BILL
+    bill = Bill(kind=kind, created_by_id=actor.user_id)
     _apply(session, actor, bill, body, new=True)
     return bill
 
@@ -164,7 +252,7 @@ def _require_draft(bill: Bill) -> None:
     if bill.status is not BillStatus.DRAFT:
         raise HTTPException(
             status.HTTP_409_CONFLICT,
-            "Only a draft bill can be changed or deleted. Void a posted bill instead.",
+            f"Only a draft {_noun(bill)} can be changed or deleted. Void a posted one instead.",
         )
 
 
@@ -189,6 +277,7 @@ def _check_not_entered_before(session: Session, bill: Bill, vendor: Vendor) -> N
     earlier = session.scalar(
         select(Bill).where(
             Bill.vendor_id == bill.vendor_id,
+            Bill.kind == bill.kind,
             Bill.reference == bill.reference,
             Bill.status == BillStatus.POSTED,
             Bill.id != bill.id,
@@ -197,23 +286,26 @@ def _check_not_entered_before(session: Session, bill: Bill, vendor: Vendor) -> N
     if earlier is not None:
         raise HTTPException(
             status.HTTP_409_CONFLICT,
-            f"{vendor.name}'s invoice {bill.reference} is already posted as {bill_label(earlier)}",
+            f"{vendor.name}'s reference {bill.reference} is already posted as "
+            f"{bill_label(earlier)}",
         )
 
 
 def post_bill(session: Session, actor: Actor, bill: Bill) -> Bill:
-    """Gives a draft the next bill number and posts its journal entry.
+    """Gives a draft the next number of its kind and posts its journal entry.
 
-    The entry debits each line's expense or asset account and the tax accounts, and
-    credits accounts payable with the bill total. Tax on a bill is tax that can be
-    claimed back, so it reduces the balance of the tax rate's account.
+    A bill credits accounts payable with its total, and debits each line's expense or
+    asset account and the tax accounts. Tax on a bill is tax that can be claimed back, so
+    it reduces the balance of the tax rate's account. A vendor credit is the same entry
+    the other way round.
     """
+    noun = _noun(bill)
     if bill.status is not BillStatus.DRAFT:
-        raise HTTPException(status.HTTP_409_CONFLICT, "This bill is already posted")
+        raise HTTPException(status.HTTP_409_CONFLICT, f"This {noun} is already posted")
     if bill.total <= 0:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
-            "A bill with a total of zero cannot be posted",
+            f"With a total of zero, this {noun} cannot be posted",
         )
     # Locking the vendor makes two postings of the same vendor invoice wait for each other.
     vendor = get_vendor(session, bill.vendor_id, lock=True)
@@ -222,7 +314,7 @@ def post_bill(session: Session, actor: Actor, bill: Bill) -> Bill:
     if any(line.account_id == payable.id for line in bill.lines):
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
-            "A bill line cannot use the accounts payable account",
+            "A line cannot use the accounts payable account",
         )
     rate_ids = {line.tax_rate_id for line in bill.lines if line.tax_rate_id is not None}
     tax_accounts = dict(
@@ -231,36 +323,41 @@ def post_bill(session: Session, actor: Actor, bill: Bill) -> Bill:
         ).all()
     )
 
-    bill.number = journals.next_number(session, BILL_SEQUENCE)
+    bill.number = journals.next_number(session, KINDS[bill.kind][0])
     label = bill_label(bill)
 
-    debits: list[tuple[int, str | None, Decimal]] = [
+    amounts: list[tuple[int, str | None, Decimal]] = [
         (line.account_id, line.description, line.amount) for line in bill.lines if line.amount
     ]
     tax_by_account: dict[int, Decimal] = {}
     for line in bill.lines:
         if line.tax_amount and line.tax_rate_id is not None:
             account_id = tax_accounts[line.tax_rate_id]
-            tax_by_account[account_id] = (
-                tax_by_account.get(account_id, Decimal(0)) + line.tax_amount
-            )
-    debits += [(account_id, "Tax", amount) for account_id, amount in tax_by_account.items()]
+            tax_by_account[account_id] = tax_by_account.get(account_id, ZERO) + line.tax_amount
+    amounts += [(account_id, "Tax", amount) for account_id, amount in tax_by_account.items()]
 
+    # The control account (payables) takes the total on one side, the lines the other.
+    control_side, line_side = ("credit", "debit")
+    if not _increases_control_account(bill):
+        control_side, line_side = line_side, control_side
     entry = JournalEntry(
         entry_date=bill.bill_date,
-        description=f"Bill {label} from {vendor.name}"[:500],
+        description=f"{noun.capitalize()} {label} from {vendor.name}"[:500],
         reference=bill.reference,
         source_type=SOURCE_TYPE,
         source_id=bill.id,
         created_by_id=actor.user_id,
         lines=[
+            JournalLine(line_no=1, account_id=payable.id, **{control_side: bill.total}),
             *(
                 JournalLine(
-                    line_no=number, account_id=account_id, description=description, debit=amount
+                    line_no=number,
+                    account_id=account_id,
+                    description=description,
+                    **{line_side: amount},
                 )
-                for number, (account_id, description, amount) in enumerate(debits, start=1)
+                for number, (account_id, description, amount) in enumerate(amounts, start=2)
             ),
-            JournalLine(line_no=len(debits) + 1, account_id=payable.id, credit=bill.total),
         ],
     )
     session.add(entry)
@@ -275,7 +372,7 @@ def post_bill(session: Session, actor: Actor, bill: Bill) -> Bill:
     audit(
         session,
         actor,
-        "bill.posted",
+        f"{bill.kind.value}.posted",
         "bill",
         bill.id,
         {
@@ -289,24 +386,31 @@ def post_bill(session: Session, actor: Actor, bill: Bill) -> Bill:
 
 
 def void_bill(session: Session, actor: Actor, bill: Bill, on: date) -> Bill:
-    """Cancels a posted bill by reversing its journal entry. The number is not reused."""
+    """Cancels a posted document by reversing its journal entry. The number is not reused."""
+    noun = _noun(bill)
     if bill.status is not BillStatus.POSTED or bill.journal_entry_id is None:
-        raise HTTPException(status.HTTP_409_CONFLICT, "Only a posted bill can be voided")
-    if paid_amounts(session, [bill.id]):
+        raise HTTPException(status.HTTP_409_CONFLICT, f"Only a posted {noun} can be voided")
+    if bill.kind is BillKind.VENDOR_CREDIT:
+        if credited_amounts(session, [bill.id], by_vendor_credit=True):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                "This vendor credit is applied to bills. Take it off those bills first.",
+            )
+    elif paid_amounts(session, [bill.id]) or credited_amounts(session, [bill.id]):
         raise HTTPException(
             status.HTTP_409_CONFLICT,
-            "This bill has payments against it. Void those payments first.",
+            "This bill has payments or credit against it. Remove those first.",
         )
     label = bill_label(bill)
     entry = journals.get_entry(session, bill.journal_entry_id, lock=True)
-    journals.reverse_entry(session, actor, entry, on, f"Void of bill {label}", document=True)
+    journals.reverse_entry(session, actor, entry, on, f"Void of {noun} {label}", document=True)
     bill.status = BillStatus.VOID
     bill.voided_at = utcnow_seconds()
     session.flush()
     audit(
         session,
         actor,
-        "bill.voided",
+        f"{bill.kind.value}.voided",
         "bill",
         bill.id,
         {"number": label, "total": f"{bill.total:.4f}", "entry_date": str(on)},
@@ -314,13 +418,97 @@ def void_bill(session: Session, actor: Actor, bill: Bill, on: date) -> Bill:
     return bill
 
 
+# --- Applying a vendor credit ----------------------------------------------------------
+
+
+def _require_posted_vendor_credit(vendor_credit: Bill) -> None:
+    if vendor_credit.kind is not BillKind.VENDOR_CREDIT:
+        raise HTTPException(status.HTTP_409_CONFLICT, "This is not a vendor credit")
+    if vendor_credit.status is not BillStatus.POSTED:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Only a posted vendor credit can be applied")
+
+
+def apply_credit(
+    session: Session, actor: Actor, vendor_credit: Bill, wanted: dict[int, Decimal], on: date
+) -> None:
+    """Puts some or all of a vendor credit against the vendor's bills.
+
+    Nothing is posted to the ledger: both documents are already in accounts payable.
+    """
+    _require_posted_vendor_credit(vendor_credit)
+    vendor = get_vendor(session, vendor_credit.vendor_id)
+    applied = credited_amounts(session, [vendor_credit.id], by_vendor_credit=True)
+    remaining = vendor_credit.total - applied.get(vendor_credit.id, ZERO)
+    bills = check_allocations(session, vendor, wanted, remaining)
+    existing = {
+        allocation.bill_id: allocation
+        for allocation in session.scalars(
+            select(CreditAllocation).where(CreditAllocation.vendor_credit_id == vendor_credit.id)
+        )
+    }
+    for bill_id, amount in wanted.items():
+        if bill_id in existing:
+            existing[bill_id].amount += amount
+        else:
+            session.add(
+                CreditAllocation(
+                    vendor_credit_id=vendor_credit.id,
+                    bill_id=bill_id,
+                    amount=amount,
+                    allocated_on=max(on, vendor_credit.bill_date),
+                )
+            )
+    session.flush()
+    audit(
+        session,
+        actor,
+        "vendor_credit.applied",
+        "bill",
+        vendor_credit.id,
+        {
+            "number": bill_label(vendor_credit),
+            "bills": {bill_label(bills[i]): f"{a:.4f}" for i, a in wanted.items()},
+        },
+    )
+
+
+def unapply_credit(session: Session, actor: Actor, vendor_credit: Bill, bill_id: int) -> None:
+    """Takes a vendor credit off one bill, which is owed again."""
+    _require_posted_vendor_credit(vendor_credit)
+    allocation = session.scalar(
+        select(CreditAllocation).where(
+            CreditAllocation.vendor_credit_id == vendor_credit.id,
+            CreditAllocation.bill_id == bill_id,
+        )
+    )
+    if allocation is None:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "This vendor credit is not applied to that bill"
+        )
+    audit(
+        session,
+        actor,
+        "vendor_credit.unapplied",
+        "bill",
+        vendor_credit.id,
+        {
+            "number": bill_label(vendor_credit),
+            "bill_id": bill_id,
+            "amount": f"{allocation.amount:.4f}",
+        },
+    )
+    session.delete(allocation)
+    session.flush()
+
+
 # --- Reading -------------------------------------------------------------------------
 
 
-def _summary_fields(bill: Bill, vendor_name: str, paid: Decimal) -> dict:  # type: ignore[type-arg]
-    owed = bill.total - paid if bill.status is BillStatus.POSTED else Decimal(0)
+def _summary_fields(bill: Bill, vendor_name: str, paid: Decimal, credited: Decimal) -> dict:  # type: ignore[type-arg]
+    open_amount = bill.total - paid - credited
     return {
         "id": bill.id,
+        "kind": bill.kind,
         "number": bill.number,
         "status": bill.status,
         "vendor_id": bill.vendor_id,
@@ -332,7 +520,8 @@ def _summary_fields(bill: Bill, vendor_name: str, paid: Decimal) -> dict:  # typ
         "tax_total": bill.tax_total,
         "total": bill.total,
         "amount_paid": paid,
-        "balance": owed,
+        "amount_credited": credited,
+        "balance": open_amount if bill.status is BillStatus.POSTED else ZERO,
     }
 
 
@@ -345,12 +534,40 @@ def _vendor_names(session: Session, vendor_ids: set[int]) -> dict[int, str]:
 
 def to_summaries(session: Session, bills: list[Bill]) -> list[BillSummaryOut]:
     names = _vendor_names(session, {bill.vendor_id for bill in bills})
-    paid = paid_amounts(session, [bill.id for bill in bills])
+    ids = [bill.id for bill in bills]
+    paid = paid_amounts(session, ids)
+    credited = credited_amounts(session, ids)
+    applied = credited_amounts(session, ids, by_vendor_credit=True)
     return [
         BillSummaryOut(
-            **_summary_fields(bill, names[bill.vendor_id], paid.get(bill.id, Decimal(0)))
+            **_summary_fields(
+                bill,
+                names[bill.vendor_id],
+                paid.get(bill.id, ZERO),
+                (credited if bill.kind is BillKind.BILL else applied).get(bill.id, ZERO),
+            )
         )
         for bill in bills
+    ]
+
+
+def _credits(session: Session, bill: Bill) -> list[BillCreditOut]:
+    """For a bill, the vendor credits applied to it; for a vendor credit, its bills."""
+    if bill.kind is BillKind.BILL:
+        mine, other = CreditAllocation.bill_id, CreditAllocation.vendor_credit_id
+    else:
+        mine, other = CreditAllocation.vendor_credit_id, CreditAllocation.bill_id
+    rows = session.execute(
+        select(Bill.id, Bill.number, CreditAllocation.allocated_on, CreditAllocation.amount)
+        .join(CreditAllocation, other == Bill.id)
+        .where(mine == bill.id)
+        .order_by(CreditAllocation.allocated_on, CreditAllocation.id)
+    ).all()
+    return [
+        BillCreditOut(
+            bill_id=row.id, number=row.number, allocated_on=row.allocated_on, amount=row.amount
+        )
+        for row in rows
     ]
 
 
@@ -370,9 +587,14 @@ def to_bill_out(session: Session, bill: Bill) -> BillOut:
         )
         .order_by(VendorPayment.payment_date, VendorPayment.id)
     ).all()
-    paid = sum((row.amount for row in payments), Decimal(0))
+    credits = _credits(session, bill)
     return BillOut(
-        **_summary_fields(bill, vendor.name, paid),
+        **_summary_fields(
+            bill,
+            vendor.name,
+            sum((row.amount for row in payments), ZERO),
+            sum((credit.amount for credit in credits), ZERO),
+        ),
         notes=bill.notes,
         journal_entry_id=bill.journal_entry_id,
         created_at=bill.created_at,
@@ -402,19 +624,23 @@ def to_bill_out(session: Session, bill: Bill) -> BillOut:
             )
             for row in payments
         ],
+        credits=credits,
     )
 
 
 def list_bills(
     session: Session,
     *,
+    kind: BillKind | None,
     bill_status: BillStatus | None,
     vendor_id: int | None,
     limit: int,
     offset: int,
 ) -> tuple[list[BillSummaryOut], int]:
-    """Bills newest first, with the number of bills that match in total."""
+    """Documents newest first, with the number that match in total."""
     filters = []
+    if kind is not None:
+        filters.append(Bill.kind == kind)
     if bill_status is not None:
         filters.append(Bill.status == bill_status)
     if vendor_id is not None:
@@ -431,10 +657,14 @@ def list_bills(
 
 
 def open_bills(session: Session, vendor_id: int) -> list[BillSummaryOut]:
-    """A vendor's posted bills that are not fully paid, the oldest due date first."""
+    """A vendor's posted bills that are not fully settled, the oldest due date first."""
     bills = session.scalars(
         select(Bill)
-        .where(Bill.vendor_id == vendor_id, Bill.status == BillStatus.POSTED)
+        .where(
+            Bill.vendor_id == vendor_id,
+            Bill.kind == BillKind.BILL,
+            Bill.status == BillStatus.POSTED,
+        )
         .order_by(Bill.due_date, Bill.id)
     ).all()
     return [s for s in to_summaries(session, list(bills)) if s.balance > 0]

@@ -21,7 +21,8 @@ import { FormError } from '../../components/FormError.tsx'
 import { formatDate } from '../../utils/dates.ts'
 import { formatMoney } from '../../utils/money.ts'
 import { useOrganisation } from '../auth/auth-context.ts'
-import { billLabel, billState, useVendors, usePurchasesKey } from './purchases-api.ts'
+import type { BillKind } from '../../api/purchases-types.ts'
+import { billLabel, billState, kindName, useVendors, usePurchasesKey } from './purchases-api.ts'
 
 const PAGE_SIZE = 25
 type Filter = 'all' | 'posted' | 'draft' | 'void'
@@ -33,13 +34,15 @@ export function BillListPage() {
   // The vendor filter lives in the address, so the Vendors page can link to it.
   const [params, setParams] = useSearchParams()
   const vendorId = params.get('vendor') ?? ''
+  const [kind, setKind] = useState<BillKind>('bill')
   const [filter, setFilter] = useState<Filter>('all')
   const [page, setPage] = useState(1)
 
   const bills = useQuery({
-    queryKey: key('bills', filter, vendorId, page),
+    queryKey: key('bills', kind, filter, vendorId, page),
     queryFn: () => {
       const query = new URLSearchParams({
+        kind,
         limit: String(PAGE_SIZE),
         offset: String((page - 1) * PAGE_SIZE),
       })
@@ -56,6 +59,18 @@ export function BillListPage() {
     <>
       <Group justify="space-between" align="flex-end">
         <Group align="flex-end">
+          <SegmentedControl
+            aria-label="Kind of document"
+            value={kind}
+            onChange={(value) => {
+              setKind(value as BillKind)
+              setPage(1)
+            }}
+            data={[
+              { value: 'bill', label: 'Bills' },
+              { value: 'vendor_credit', label: 'Vendor credits' },
+            ]}
+          />
           <SegmentedControl
             aria-label="Show bills"
             value={filter}
@@ -85,8 +100,11 @@ export function BillListPage() {
           />
         </Group>
         {roleAtLeast(organisation.role, 'clerk') && (
-          <Button component={Link} to="/purchases/bills/new">
-            New bill
+          <Button
+            component={Link}
+            to={kind === 'bill' ? '/purchases/bills/new' : '/purchases/vendor-credits/new'}
+          >
+            New {kindName(kind)}
           </Button>
         )}
       </Group>
@@ -95,7 +113,7 @@ export function BillListPage() {
       {bills.isPending && <Loader aria-label="Loading bills" />}
       {bills.data?.items.length === 0 && (
         <Text c="dimmed">
-          {filter === 'all' && !vendorId ? 'No bills yet.' : 'No bills match.'}
+          {filter === 'all' && !vendorId ? `No ${kindName(kind)}s yet.` : 'Nothing matches.'}
         </Text>
       )}
       {bills.data && bills.data.items.length > 0 && (
@@ -103,12 +121,12 @@ export function BillListPage() {
           <Table verticalSpacing="sm" highlightOnHover>
             <Table.Thead>
               <Table.Tr>
-                <Table.Th>Bill</Table.Th>
+                <Table.Th>Number</Table.Th>
                 <Table.Th>Vendor</Table.Th>
                 <Table.Th>Date</Table.Th>
-                <Table.Th>Due</Table.Th>
+                {kind === 'bill' && <Table.Th>Due</Table.Th>}
                 <Table.Th ta="right">Total</Table.Th>
-                <Table.Th ta="right">Owed</Table.Th>
+                <Table.Th ta="right">{kind === 'bill' ? 'Owed' : 'Credit left'}</Table.Th>
                 <Table.Th>Status</Table.Th>
               </Table.Tr>
             </Table.Thead>
@@ -124,7 +142,7 @@ export function BillListPage() {
                     </Table.Td>
                     <Table.Td>{bill.vendor_name}</Table.Td>
                     <Table.Td>{formatDate(bill.bill_date)}</Table.Td>
-                    <Table.Td>{formatDate(bill.due_date)}</Table.Td>
+                    {kind === 'bill' && <Table.Td>{formatDate(bill.due_date)}</Table.Td>}
                     <Table.Td ta="right">{money(bill.total)}</Table.Td>
                     <Table.Td ta="right">
                       {bill.status === 'posted' ? money(bill.balance) : ''}

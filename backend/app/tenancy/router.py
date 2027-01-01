@@ -8,13 +8,21 @@ from sqlalchemy.orm import Session
 from app.audit.models import AuditLog
 from app.audit.service import RequestInfoDep, record_audit
 from app.auth.deps import CurrentUser
+from app.auth.links import send_quietly
 from app.auth.models import User
+from app.core.config import get_settings
 from app.core.db import SessionDep
+from app.tenancy import invitations
 from app.tenancy.deps import AdminAccess, TenantAccess, TenantAccessDep
-from app.tenancy.models import Membership, Role
+from app.tenancy.models import Invitation, Membership, Role
 from app.tenancy.schemas import (
     AuditEntryOut,
     AuditPageOut,
+    InvitationAcceptIn,
+    InvitationCreatedOut,
+    InvitationIn,
+    InvitationInfoOut,
+    InvitationOut,
     MemberAddIn,
     MemberOut,
     MemberUpdateIn,
@@ -220,6 +228,80 @@ def remove_member(membership_id: int, access: TenantAccessDep, info: RequestInfo
     )
     access.session.delete(membership)
     access.session.commit()
+
+
+# --- Invitations ---------------------------------------------------------------------
+
+
+def _invitation_fields(invitation: Invitation) -> dict[str, object]:
+    return {
+        "id": invitation.id,
+        "email": invitation.email,
+        "role": invitation.role,
+        "expires_at": invitation.expires_at,
+        "created_at": invitation.created_at,
+    }
+
+
+@router.get("/current/invitations", response_model=list[InvitationOut])
+def list_invitations(access: AdminAccess) -> list[InvitationOut]:
+    """Invitations that were sent and can still be accepted."""
+    found = invitations.pending(access.session, access.tenant.id)
+    return [InvitationOut(**_invitation_fields(invitation)) for invitation in found]
+
+
+@router.post(
+    "/current/invitations",
+    response_model=InvitationCreatedOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def invite(body: InvitationIn, access: AdminAccess, info: RequestInfoDep) -> InvitationCreatedOut:
+    """Emails a link that lets its receiver join this organisation with a role.
+
+    It works for people with and without an account. The link is valid for 7 days.
+    """
+    if body.role is Role.OWNER and access.role is not Role.OWNER:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only an owner can manage owners")
+    invitation, raw_token = invitations.create(
+        access.session, access.tenant, access.user, body.email, body.role, info
+    )
+    access.session.commit()
+    send_quietly(invitations.email_for(access.tenant, access.user, invitation, raw_token))
+    return InvitationCreatedOut(
+        **_invitation_fields(invitation),
+        accept_url=invitations.accept_url(raw_token),
+        delivery_configured=get_settings().mail_backend != "log",
+    )
+
+
+@router.delete("/current/invitations/{invitation_id}", status_code=status.HTTP_204_NO_CONTENT)
+def revoke_invitation(invitation_id: int, access: AdminAccess) -> None:
+    """Stops an invitation that was not accepted yet from working."""
+    invitations.revoke(access.session, access.tenant, invitation_id, access.user)
+    access.session.commit()
+
+
+@router.get("/invitations/{token}", response_model=InvitationInfoOut)
+def get_invitation(token: str, session: SessionDep) -> InvitationInfoOut:
+    """What an invitation link is for. Needs no sign-in: the token is the proof."""
+    invitation, tenant = invitations.find(session, token)
+    exists = session.scalar(select(func.count(User.id)).where(User.email == invitation.email))
+    return InvitationInfoOut(
+        organisation_name=tenant.name,
+        email=invitation.email,
+        role=invitation.role,
+        account_exists=bool(exists),
+    )
+
+
+@router.post("/invitations/accept", response_model=OrganisationOut)
+def accept_invitation(
+    body: InvitationAcceptIn, user: CurrentUser, session: SessionDep, info: RequestInfoDep
+) -> OrganisationOut:
+    """Joins the organisation of an invitation sent to the signed-in user's address."""
+    tenant, membership = invitations.accept(session, body.token, user, info)
+    session.commit()
+    return to_organisation_out(tenant, membership.role)
 
 
 # --- Audit log -----------------------------------------------------------------------

@@ -3,10 +3,13 @@
 from decimal import Decimal
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
+from app.core import mail
 from app.core.db import utcnow
 from app.ledger.documents import money_places, round_money
+from app.worker import send_email_task
 from tests.helpers import Account, register
 from tests.test_ledger import ENTRIES, _codes, _member, _period_id
 
@@ -378,8 +381,8 @@ def test_payment_rules(client: TestClient) -> None:
     too_much = _pay(client, ada, globex, {invoice["id"]: "100.01"})
     assert too_much.status_code == 409
     assert "100.00 left to pay" in too_much.json()["detail"]
-    # The amounts against invoices must add up to the payment.
-    assert _pay(client, ada, globex, {invoice["id"]: "60"}, amount="100").status_code == 422
+    # The amounts against invoices cannot add up to more than the payment.
+    assert _pay(client, ada, globex, {invoice["id"]: "60"}, amount="50").status_code == 422
     assert _pay(client, ada, globex, {other["id"]: "10"}).status_code == 422
     assert _pay(client, ada, globex, {draft["id"]: "10"}).status_code == 409
     into_income = _pay(client, ada, globex, {invoice["id"]: "10"}, deposit_account_id=codes["4000"])
@@ -442,6 +445,126 @@ def test_voiding_a_payment_and_an_invoice(client: TestClient) -> None:
     entries = client.get(ENTRIES, headers=ada.headers).json()["items"]
     voids = [e["description"] for e in entries if e["reverses_id"] is not None]
     assert sorted(voids) == ["Void of invoice INV-0001", "Void of payment PAY-0001"]
+
+
+# --- Credit notes and money on account -----------------------------------------------
+
+
+def _credit_note(client: TestClient, account: Account, customer_id: int, amount: str) -> Any:
+    """A posted credit note."""
+    return _invoice(client, account, customer_id, amount, kind="credit_note")
+
+
+def _apply(client: TestClient, account: Account, path: str, allocations: dict[int, str]) -> Any:
+    body = {"allocations": [{"invoice_id": i, "amount": a} for i, a in allocations.items()]}
+    return client.post(f"{path}/apply", json=body, headers=account.headers)
+
+
+def test_credit_notes(client: TestClient) -> None:
+    ada = register(client, "ada@example.com")
+    globex = _customer(client, ada)
+    invoice = _invoice(client, ada, globex, "100")
+    note = _credit_note(client, ada, globex, "30")
+    assert (note["kind"], note["number"], note["balance"]) == ("credit_note", 1, "30.0000")
+    assert note["due_date"] == note["invoice_date"]
+
+    # The entry is an invoice the other way round, and credit notes have their own numbers.
+    entry = client.get(f"{ENTRIES}/{note['journal_entry_id']}", headers=ada.headers).json()
+    assert entry["description"] == "Credit note CN-0001 to Globex"
+    assert [(row["account_code"], row["debit"], row["credit"]) for row in entry["lines"]] == [
+        ("1100", "0.0000", "30.0000"),
+        ("4000", "30.0000", "0.0000"),
+    ]
+    assert _balances(client, ada) == {"1100": "70.0000", "4000": "-70.0000"}
+    assert client.get(CUSTOMERS, headers=ada.headers).json()[0]["balance"] == "70.0000"
+    listed = client.get(INVOICES, params={"kind": "credit_note"}, headers=ada.headers).json()
+    assert [(i["kind"], i["number"]) for i in listed["items"]] == [("credit_note", 1)]
+
+    note_path, invoice_path = f"{INVOICES}/{note['id']}", f"{INVOICES}/{invoice['id']}"
+    # The invoice is still owed in full until the credit is applied to it.
+    assert client.get(invoice_path, headers=ada.headers).json()["balance"] == "100.0000"
+    assert _apply(client, ada, note_path, {invoice["id"]: "30.01"}).status_code == 409
+    assert _apply(client, ada, invoice_path, {invoice["id"]: "10"}).status_code == 409
+    applied = _apply(client, ada, note_path, {invoice["id"]: "20"})
+    assert applied.status_code == 200, applied.text
+    assert (applied.json()["amount_credited"], applied.json()["balance"]) == ("20.0000", "10.0000")
+    assert _apply(client, ada, note_path, {invoice["id"]: "10"}).json()["balance"] == "0.0000"
+
+    settled = client.get(invoice_path, headers=ada.headers).json()
+    assert (settled["amount_credited"], settled["balance"]) == ("30.0000", "70.0000")
+    assert [(c["number"], c["amount"]) for c in settled["credits"]] == [(1, "30.0000")]
+    # Only what is left can be paid, and neither document can be voided while linked.
+    assert _pay(client, ada, globex, {invoice["id"]: "70.01"}).status_code == 409
+    void = {"entry_date": MARCH_10}
+    assert client.post(f"{note_path}/void", json=void, headers=ada.headers).status_code == 409
+    assert client.post(f"{invoice_path}/void", json=void, headers=ada.headers).status_code == 409
+
+    removed = client.post(
+        f"{note_path}/unapply", json={"invoice_id": invoice["id"]}, headers=ada.headers
+    )
+    assert (removed.status_code, removed.json()["balance"]) == (200, "30.0000")
+    assert client.get(invoice_path, headers=ada.headers).json()["balance"] == "100.0000"
+    voided = client.post(f"{note_path}/void", json=void, headers=ada.headers)
+    assert (voided.status_code, voided.json()["status"]) == (200, "void")
+    assert _balances(client, ada) == {"1100": "100.0000", "4000": "-100.0000"}
+
+
+def test_money_on_account(client: TestClient) -> None:
+    ada = register(client, "ada@example.com")
+    globex = _customer(client, ada)
+    first = _invoice(client, ada, globex, "100")
+
+    # 150 arrives for a 100 invoice: 50 stays on the customer's account.
+    paid = _pay(client, ada, globex, {first["id"]: "100"}, amount="150")
+    assert paid.status_code == 201, paid.text
+    payment = paid.json()
+    assert (payment["amount"], payment["unallocated"]) == ("150.0000", "50.0000")
+    assert _balances(client, ada) == {"1010": "150.0000", "1100": "-50.0000", "4000": "-100.0000"}
+    assert client.get(CUSTOMERS, headers=ada.headers).json()[0]["balance"] == "-50.0000"
+    # A payment can also be recorded with no invoice at all.
+    deposit = _pay(client, ada, globex, {}, amount="25").json()
+    assert deposit["unallocated"] == "25.0000"
+
+    second = _invoice(client, ada, globex, "80")
+    path = f"{PAYMENTS}/{payment['id']}"
+    assert _apply(client, ada, path, {second["id"]: "50.01"}).status_code == 409
+    applied = _apply(client, ada, path, {second["id"]: "50"})
+    assert applied.status_code == 200, applied.text
+    assert applied.json()["unallocated"] == "0.0000"
+    second_path = f"{INVOICES}/{second['id']}"
+    assert client.get(second_path, headers=ada.headers).json()["balance"] == "30.0000"
+    listed = client.get(PAYMENTS, headers=ada.headers).json()["items"]
+    assert sorted(p["unallocated"] for p in listed) == ["0.0000", "25.0000"]
+
+    removed = client.post(f"{path}/unapply", json={"invoice_id": second["id"]}, headers=ada.headers)
+    assert removed.json()["unallocated"] == "50.0000"
+    assert client.get(second_path, headers=ada.headers).json()["balance"] == "80.0000"
+    # Applying credit posts nothing: the ledger is as it was after the two payments.
+    assert _balances(client, ada)["1100"] == "5.0000"
+
+
+def test_aged_receivables_show_unapplied_credit(client: TestClient) -> None:
+    ada = register(client, "ada@example.com")
+    globex = _customer(client, ada)
+    initech = _customer(client, ada, "Initech")
+    invoice = _invoice(client, ada, globex, "100", on=f"{YEAR}-01-01")
+    _credit_note(client, ada, globex, "30")  # dated 10 March, not applied
+    _pay(client, ada, initech, {}, amount="40", on=f"{YEAR}-02-01")
+
+    def rows(as_of: str) -> dict[str, tuple[str, str]]:
+        report = client.get(AGED, params={"as_of": as_of}, headers=ada.headers).json()
+        return {r["customer_name"]: (r["credit"], r["total"]) for r in report["rows"]}
+
+    assert rows(f"{YEAR}-01-31") == {"Globex": ("0.0000", "100.0000")}
+    assert rows(f"{YEAR}-03-31") == {
+        "Globex": ("30.0000", "70.0000"),
+        "Initech": ("40.0000", "-40.0000"),
+    }
+    total = client.get(AGED, params={"as_of": f"{YEAR}-03-31"}, headers=ada.headers).json()
+    assert (total["totals"]["credit"], total["totals"]["total"]) == ("70.0000", "30.0000")
+    # The report agrees with the receivables account, credit included.
+    assert _balances(client, ada)["1100"] == "30.0000"
+    assert invoice["balance"] == "100.0000"
 
 
 # --- Aged receivables ----------------------------------------------------------------
@@ -546,3 +669,61 @@ def test_rounding_follows_the_currency() -> None:
     assert round_money(Decimal("2.345"), 2) == Decimal("2.35")
     assert round_money(Decimal("2.5"), 0) == Decimal(3)
     assert round_money(Decimal("1.00049"), 3) == Decimal("1.000")
+
+
+# --- PDF and email -------------------------------------------------------------------
+
+
+def test_invoice_pdf_and_email(client: TestClient) -> None:
+    ada = register(client, "ada@example.com")
+    viewer = _member(client, ada, "vera@example.com", "viewer")
+    globex = _customer(client, ada, email="ap@globex.example", address="1 Main St\nSpringfield")
+    body = _invoice_body(client, ada, globex, "1250.50", notes="Thank you. Ünïcode and ₨ too.")
+    draft = client.post(INVOICES, json=body, headers=ada.headers).json()
+    path = f"{INVOICES}/{draft['id']}"
+    mail.outbox.clear()  # the emails that confirm the new accounts' addresses
+
+    pdf = client.get(f"{path}/pdf", headers=viewer.headers)
+    assert pdf.status_code == 200
+    assert pdf.headers["content-type"] == "application/pdf"
+    assert pdf.headers["content-disposition"] == 'attachment; filename="Draft.pdf"'
+    assert pdf.content.startswith(b"%PDF-")
+
+    # Only a posted invoice can be sent, and not by a viewer.
+    assert client.post(f"{path}/send", json={}, headers=ada.headers).status_code == 409
+    client.post(f"{path}/post", headers=ada.headers)
+    assert client.post(f"{path}/send", json={}, headers=viewer.headers).status_code == 403
+    sent = client.post(f"{path}/send", json={"message": "As agreed."}, headers=ada.headers)
+    assert sent.status_code == 200, sent.text
+    assert (sent.json()["to"], sent.json()["delivery_configured"]) == ("ap@globex.example", True)
+    assert sent.json()["invoice"]["sent_at"] is not None
+
+    (email,) = mail.outbox
+    assert (email.to, email.subject) == ("ap@globex.example", "Invoice INV-0001 from Acme Ltd")
+    assert "As agreed." in email.body
+    assert "invoice INV-0001 for USD 1,250.50" in email.body
+    (attachment,) = email.attachments
+    assert attachment.filename == "INV-0001.pdf"
+    assert attachment.content.startswith(b"%PDF-")
+
+    # Another address can be given; a customer without one needs it.
+    elsewhere = client.post(f"{path}/send", json={"to": "boss@globex.example"}, headers=ada.headers)
+    assert elsewhere.json()["to"] == "boss@globex.example"
+    initech = _customer(client, ada, "Initech")
+    other = _invoice(client, ada, initech)
+    no_address = client.post(f"{INVOICES}/{other['id']}/send", json={}, headers=ada.headers)
+    assert no_address.status_code == 422
+    assert len(mail.outbox) == 2
+
+
+def test_the_worker_task_sends_what_was_queued(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[mail.Email] = []
+    monkeypatch.setattr(mail, "deliver", sent.append)
+    email = mail.Email(
+        to="a@example.com",
+        subject="Hello",
+        body="Text",
+        attachments=(mail.Attachment("a.pdf", b"%PDF-1.4 \x00\xff"),),
+    )
+    send_email_task(mail.to_payload(email))
+    assert sent == [email]

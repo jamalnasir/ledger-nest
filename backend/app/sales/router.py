@@ -6,14 +6,18 @@ from fastapi import APIRouter, Header, HTTPException, Query, Response, status
 from sqlalchemy.exc import IntegrityError
 
 from app.audit.service import RequestInfo, RequestInfoDep
+from app.core import mail
+from app.core.config import get_settings as app_settings
 from app.core.db import utcnow
 from app.ledger.common import Actor
 from app.sales import customers, invoices, payments, reports, settings
-from app.sales.models import InvoiceStatus
+from app.sales.models import InvoiceKind, InvoiceStatus
 from app.sales.schemas import (
     AgedReceivablesOut,
+    ApplyIn,
     CustomerIn,
     CustomerOut,
+    CustomerStatementOut,
     InvoiceCreateIn,
     InvoiceIn,
     InvoiceOut,
@@ -24,8 +28,11 @@ from app.sales.schemas import (
     PaymentPageOut,
     SalesSettingsIn,
     SalesSettingsOut,
+    SendIn,
+    SendOut,
     TaxRateIn,
     TaxRateOut,
+    UnapplyIn,
     VoidIn,
 )
 from app.tenancy.deps import AccountantAccess, ClerkAccess, TenantAccess, TenantAccessDep
@@ -79,6 +86,26 @@ def list_open_invoices(customer_id: int, access: TenantAccessDep) -> list[Invoic
     """The customer's posted invoices that still have something to pay."""
     customers.get_customer(access.session, customer_id)
     return invoices.open_invoices(access.session, customer_id)
+
+
+@router.get("/customers/{customer_id}/statement", response_model=CustomerStatementOut)
+def get_customer_statement(
+    customer_id: int,
+    access: TenantAccessDep,
+    date_from: date | None = None,
+    date_to: date | None = None,
+) -> CustomerStatementOut:
+    """The customer's invoices, credit notes and payments between two dates, with a
+    running balance (this calendar year so far if the dates are left out).
+    """
+    customer = customers.get_customer(access.session, customer_id)
+    today = utcnow().date()
+    start, end = date_from or date(today.year, 1, 1), date_to or today
+    if start > end:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "The start date is after the end date"
+        )
+    return reports.customer_statement(access.session, customer, start, end)
 
 
 # --- Tax rates and settings ----------------------------------------------------------
@@ -144,13 +171,16 @@ def _require_accountant(access: TenantAccess) -> None:
 @router.get("/invoices", response_model=InvoicePageOut)
 def list_invoices(
     access: TenantAccessDep,
+    kind: InvoiceKind | None = None,
     invoice_status: Annotated[InvoiceStatus | None, Query(alias="status")] = None,
     customer_id: int | None = None,
     limit: Limit = 50,
     offset: Offset = 0,
 ) -> InvoicePageOut:
+    """Invoices and credit notes; `kind` shows only one of the two."""
     items, total = invoices.list_invoices(
         access.session,
+        kind=kind,
         invoice_status=invoice_status,
         customer_id=customer_id,
         limit=limit,
@@ -161,7 +191,7 @@ def list_invoices(
 
 @router.post("/invoices", response_model=InvoiceOut, status_code=status.HTTP_201_CREATED)
 def create_invoice(body: InvoiceCreateIn, access: ClerkAccess, info: RequestInfoDep) -> InvoiceOut:
-    """Creates a draft invoice, or with `post: true` a posted one."""
+    """Creates a draft invoice or credit note, or with `post: true` a posted one."""
     if body.post:
         _require_accountant(access)
     actor = _actor(access, info)
@@ -213,6 +243,69 @@ def void_invoice(
     invoices.void_invoice(access.session, _actor(access, info), invoice, body.entry_date)
     access.session.commit()
     return invoices.to_invoice_out(access.session, invoice)
+
+
+@router.get("/invoices/{invoice_id}/pdf", response_class=Response)
+def get_invoice_pdf(invoice_id: int, access: TenantAccessDep, info: RequestInfoDep) -> Response:
+    """The invoice or credit note as a PDF file."""
+    invoice = invoices.get_invoice(access.session, invoice_id)
+    filename, content = invoices.render_pdf(access.session, _actor(access, info), invoice)
+    return Response(
+        content,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.post("/invoices/{invoice_id}/send", response_model=SendOut)
+def send_invoice(
+    invoice_id: int, body: SendIn, access: ClerkAccess, info: RequestInfoDep
+) -> SendOut:
+    """Emails a posted invoice or credit note, as a PDF, to the customer."""
+    invoice = invoices.get_invoice(access.session, invoice_id, lock=True)
+    email = invoices.prepare_email(
+        access.session, _actor(access, info), invoice, body.to, body.message
+    )
+    access.session.commit()
+    try:
+        mail.send(email)
+    except Exception as exc:
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY, "The email could not be queued for sending. Try again."
+        ) from exc
+    return SendOut(
+        to=email.to,
+        delivery_configured=app_settings().mail_backend != "log",
+        invoice=invoices.to_invoice_out(access.session, invoice),
+    )
+
+
+def _wanted(body: ApplyIn) -> dict[int, Decimal]:
+    return {allocation.invoice_id: allocation.amount for allocation in body.allocations}
+
+
+@router.post("/invoices/{invoice_id}/apply", response_model=InvoiceOut)
+def apply_credit_note(
+    invoice_id: int, body: ApplyIn, access: AccountantAccess, info: RequestInfoDep
+) -> InvoiceOut:
+    """Puts a posted credit note against the customer's invoices."""
+    credit_note = invoices.get_invoice(access.session, invoice_id, lock=True)
+    invoices.apply_credit(
+        access.session, _actor(access, info), credit_note, _wanted(body), utcnow().date()
+    )
+    access.session.commit()
+    return invoices.to_invoice_out(access.session, credit_note)
+
+
+@router.post("/invoices/{invoice_id}/unapply", response_model=InvoiceOut)
+def unapply_credit_note(
+    invoice_id: int, body: UnapplyIn, access: AccountantAccess, info: RequestInfoDep
+) -> InvoiceOut:
+    """Takes a credit note off one invoice."""
+    credit_note = invoices.get_invoice(access.session, invoice_id, lock=True)
+    invoices.unapply_credit(access.session, _actor(access, info), credit_note, body.invoice_id)
+    access.session.commit()
+    return invoices.to_invoice_out(access.session, credit_note)
 
 
 # --- Payments received ---------------------------------------------------------------
@@ -281,6 +374,30 @@ def record_payment(
 @router.get("/payments/{payment_id}", response_model=PaymentOut)
 def get_payment(payment_id: int, access: TenantAccessDep) -> PaymentOut:
     return payments.to_payment_out(access.session, payments.get_payment(access.session, payment_id))
+
+
+@router.post("/payments/{payment_id}/apply", response_model=PaymentOut)
+def apply_payment(
+    payment_id: int, body: ApplyIn, access: AccountantAccess, info: RequestInfoDep
+) -> PaymentOut:
+    """Puts money left on a payment against the customer's invoices."""
+    payment = payments.get_payment(access.session, payment_id, lock=True)
+    payments.apply_payment(
+        access.session, _actor(access, info), payment, _wanted(body), utcnow().date()
+    )
+    access.session.commit()
+    return payments.to_payment_out(access.session, payment)
+
+
+@router.post("/payments/{payment_id}/unapply", response_model=PaymentOut)
+def unapply_payment(
+    payment_id: int, body: UnapplyIn, access: AccountantAccess, info: RequestInfoDep
+) -> PaymentOut:
+    """Takes a payment off one invoice; the money stays on the customer's account."""
+    payment = payments.get_payment(access.session, payment_id, lock=True)
+    payments.unapply_payment(access.session, _actor(access, info), payment, body.invoice_id)
+    access.session.commit()
+    return payments.to_payment_out(access.session, payment)
 
 
 @router.post("/payments/{payment_id}/void", response_model=PaymentOut)

@@ -47,6 +47,9 @@ export function LoginPage() {
           <Button type="submit" loading={form.formState.isSubmitting}>
             Sign in
           </Button>
+          <Anchor component={Link} to="/forgot-password" size="sm">
+            Forgot your password?
+          </Anchor>
           <Text size="sm" c="dimmed">
             New here?{' '}
             <Anchor component={Link} to="/register">

@@ -15,6 +15,31 @@ class User(IdMixin, TimestampMixin, Base):
     password_hash: Mapped[str] = mapped_column(String(255))
     full_name: Mapped[str] = mapped_column(String(200))
     is_active: Mapped[bool] = mapped_column(default=True)
+    # When the person proved they receive mail at `email`, by opening a link sent there.
+    email_verified_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+
+    @property
+    def email_verified(self) -> bool:
+        return self.email_verified_at is not None
+
+
+class OneTimeToken(IdMixin, Base):
+    """A link sent by email: to set a new password, or to confirm an email address.
+
+    Only a hash is stored. A token works once and only until it expires.
+    """
+
+    __tablename__ = "auth_tokens"
+
+    user_id: Mapped[int] = mapped_column(
+        BigId, ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    # "reset" or "verify".
+    purpose: Mapped[str] = mapped_column(String(20))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    expires_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    used_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow)
 
 
 class RefreshToken(IdMixin, Base):

@@ -11,6 +11,7 @@ from app.sales.models import (
     Customer,
     CustomerPayment,
     Invoice,
+    InvoiceKind,
     InvoiceStatus,
     PaymentStatus,
 )
@@ -28,18 +29,19 @@ def get_customer(session: Session, customer_id: int, *, lock: bool = False) -> C
 
 
 def balances(session: Session) -> dict[int, Decimal]:
-    """What each customer owes: posted invoices less the payments recorded against them.
+    """What each customer owes: posted invoices, less credit notes and payments.
 
-    Every payment is shared out in full over invoices, so its amount is what it paid.
+    It is negative when the customer has more credit than open invoices.
     """
-    owed: dict[int, Decimal] = {
-        customer_id: amount
-        for customer_id, amount in session.execute(
-            select(Invoice.customer_id, func.sum(Invoice.total))
-            .where(Invoice.status == InvoiceStatus.POSTED)
-            .group_by(Invoice.customer_id)
-        )
-    }
+    owed: dict[int, Decimal] = {}
+    totals = session.execute(
+        select(Invoice.customer_id, Invoice.kind, func.sum(Invoice.total))
+        .where(Invoice.status == InvoiceStatus.POSTED)
+        .group_by(Invoice.customer_id, Invoice.kind)
+    )
+    for customer_id, kind, amount in totals:
+        sign = 1 if kind is InvoiceKind.INVOICE else -1
+        owed[customer_id] = owed.get(customer_id, Decimal(0)) + sign * amount
     paid = session.execute(
         select(CustomerPayment.customer_id, func.sum(CustomerPayment.amount))
         .where(CustomerPayment.status == PaymentStatus.POSTED)

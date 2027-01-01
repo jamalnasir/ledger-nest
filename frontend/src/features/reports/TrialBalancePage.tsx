@@ -6,6 +6,8 @@ import { Link } from 'react-router'
 import { apiFetch } from '../../api/client.ts'
 import type { TrialBalance } from '../../api/ledger-types.ts'
 import { FormError } from '../../components/FormError.tsx'
+import { ReportActions } from '../../components/ReportActions.tsx'
+import { csvAmount, downloadCsv } from '../../utils/csv.ts'
 import { todayIso } from '../../utils/dates.ts'
 import { toUnits } from '../../utils/decimal.ts'
 import { formatMoney } from '../../utils/money.ts'
@@ -24,6 +26,15 @@ export function TrialBalancePage() {
   })
   const money = (value: string) => formatMoney(value, organisation.base_currency)
   const side = (value: string) => (toUnits(value) === 0n ? '' : money(value))
+  const download = () => {
+    const data = report.data
+    if (!data) return
+    downloadCsv(`trial-balance-${asOf}.csv`, [
+      ['Code', 'Account', 'Debit', 'Credit'],
+      ...data.rows.map((row) => [row.code, row.name, csvAmount(row.debit), csvAmount(row.credit)]),
+      ['', 'Total', csvAmount(data.total_debit), csvAmount(data.total_credit)],
+    ])
+  }
 
   return (
     <Stack>
@@ -33,6 +44,7 @@ export function TrialBalancePage() {
           same amount.
         </Text>
         <TextInput
+          className="no-print"
           label="As of"
           type="date"
           value={asOf}
@@ -40,6 +52,7 @@ export function TrialBalancePage() {
         />
       </Group>
 
+      <ReportActions onDownload={download} disabled={!report.data?.rows.length} />
       <FormError error={report.error} />
       {report.isPending && asOf !== '' && <Loader aria-label="Loading trial balance" />}
       {report.data?.rows.length === 0 && (

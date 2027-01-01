@@ -9,11 +9,11 @@ export interface NavigationItem {
 }
 
 export const navigation: NavigationItem[] = [
-  { path: '/', label: 'Dashboard', summary: 'Overview of the organisation.' },
+  { path: '/', label: 'Dashboard', summary: 'Cash, what is owed, profit, and what needs attention.' },
   { path: '/ledger', label: 'General ledger', summary: 'Chart of accounts, journals and periods.' },
   { path: '/sales', label: 'Sales', summary: 'Customers, invoices and payments received.' },
   { path: '/purchases', label: 'Purchases', summary: 'Vendors, bills and payments made.' },
-  { path: '/banking', label: 'Banking', summary: 'Bank accounts and reconciliation.' },
+  { path: '/banking', label: 'Banking', summary: 'Bank accounts, statements and reconciliation.' },
   { path: '/reports', label: 'Reports', summary: 'Trial balance, profit and loss, balance sheet, aged receivables and payables.' },
 ]
 

@@ -9,7 +9,7 @@ export interface Vendor {
   tax_number: string | null
   payment_terms_days: number
   is_active: boolean
-  /** What the vendor still owes on posted bills. */
+  /** What you still owe the vendor on posted bills. */
   balance: string
 }
 
@@ -18,6 +18,8 @@ export interface PurchaseSettings {
 }
 
 export type BillStatus = 'draft' | 'posted' | 'void'
+/** A vendor credit is a bill the other way round: it reduces what you owe the vendor. */
+export type BillKind = 'bill' | 'vendor_credit'
 
 export interface BillLine {
   id: number
@@ -34,6 +36,7 @@ export interface BillLine {
 
 export interface BillSummary {
   id: number
+  kind: BillKind
   number: number | null
   status: BillStatus
   vendor_id: number
@@ -45,7 +48,9 @@ export interface BillSummary {
   tax_total: string
   total: string
   amount_paid: string
-  /** What is still owed; zero for a draft or a void bill. */
+  /** On a bill: vendor credits applied to it. On a vendor credit: how much is applied. */
+  amount_credited: string
+  /** On a bill: what is still owed. On a vendor credit: the credit not yet applied. */
   balance: string
 }
 
@@ -53,6 +58,14 @@ export interface BillPayment {
   payment_id: number
   number: number
   payment_date: string
+  amount: string
+}
+
+/** On a bill: a vendor credit applied to it. On a vendor credit: a bill it settles. */
+export interface BillCredit {
+  bill_id: number
+  number: number | null
+  allocated_on: string
   amount: string
 }
 
@@ -64,6 +77,7 @@ export interface Bill extends BillSummary {
   voided_at: string | null
   lines: BillLine[]
   payments: BillPayment[]
+  credits: BillCredit[]
 }
 
 export interface BillPage {
@@ -81,6 +95,8 @@ export interface PaymentSummary {
   vendor_name: string
   payment_date: string
   amount: string
+  /** The part not put against any bill: credit with the vendor (a prepayment). */
+  unallocated: string
   reference: string | null
 }
 
@@ -99,6 +115,27 @@ export interface PaymentPage {
   total: number
 }
 
+export interface VendorStatementLine {
+  line_date: string
+  kind: 'bill' | 'vendor_credit' | 'payment'
+  document_id: number
+  number: number
+  reference: string | null
+  /** Positive adds to what the vendor owes; negative takes away. */
+  amount: string
+  balance: string
+}
+
+export interface VendorStatement {
+  vendor_id: number
+  vendor_name: string
+  date_from: string
+  date_to: string
+  opening_balance: string
+  lines: VendorStatementLine[]
+  closing_balance: string
+}
+
 export interface AgedRow {
   vendor_id: number
   vendor_name: string
@@ -107,6 +144,8 @@ export interface AgedRow {
   days_31_60: string
   days_61_90: string
   over_90: string
+  /** Credit not yet applied to a bill. It reduces the total. */
+  credit: string
   total: string
 }
 

@@ -1,0 +1,24 @@
+/* Printing a page, or saving it as a PDF: only the page's own content, dark on white. */
+@media print {
+  .mantine-AppShell-header,
+  .mantine-AppShell-navbar,
+  .mantine-Tabs-list,
+  .no-print {
+    display: none !important;
+  }
+
+  .mantine-AppShell-main {
+    padding: 0 !important;
+  }
+
+  body,
+  body * {
+    color: #000 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+  }
+
+  a {
+    text-decoration: none !important;
+  }
+}

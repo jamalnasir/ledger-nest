@@ -20,6 +20,7 @@ import { NavLink as RouterNavLink, Outlet } from 'react-router'
 import { roleAtLeast } from '../api/types.ts'
 import { useAuth } from '../features/auth/auth-context.ts'
 import { NewOrganisationForm } from '../features/settings/NewOrganisationForm.tsx'
+import { ConfirmEmailBanner } from './ConfirmEmailBanner.tsx'
 import { Logo } from './Logo.tsx'
 import { navigation, type NavigationItem, settingsNavigation } from '../routes/navigation.ts'
 
@@ -97,6 +98,7 @@ export function AppLayout() {
       </AppShell.Navbar>
 
       <AppShell.Main>
+        <ConfirmEmailBanner />
         {organisation ? (
           // The key remounts the page when the organisation changes, so no state leaks across.
           <Outlet key={organisation.id} />

@@ -1,10 +1,13 @@
 from fastapi import APIRouter, FastAPI
 
 from app.auth.router import router as auth_router
+from app.banking.router import router as banking_router
 from app.core import health
 from app.core.config import get_settings
 from app.ledger.router import router as ledger_router
+from app.purchases.order_router import router as purchase_orders_router
 from app.purchases.router import router as purchases_router
+from app.reports.router import router as reports_router
 from app.sales.router import router as sales_router
 from app.tenancy import scoping as _tenant_scoping  # noqa: F401
 from app.tenancy.router import router as organisations_router
@@ -28,6 +31,9 @@ def create_app() -> FastAPI:
     api.include_router(ledger_router)
     api.include_router(sales_router)
     api.include_router(purchases_router)
+    api.include_router(purchase_orders_router)
+    api.include_router(banking_router)
+    api.include_router(reports_router)
     application.include_router(api)
     return application
 

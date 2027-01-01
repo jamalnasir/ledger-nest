@@ -82,6 +82,8 @@ export function JournalEntryPage() {
   const data = entry.data
   const money = (value: string) =>
     toUnits(value) === 0n ? '' : formatMoney(value, organisation.base_currency)
+  const foreignMoney = (value: string) =>
+    toUnits(value) === 0n || !data.currency ? '' : formatMoney(value, data.currency)
   const source =
     data.source_type === null
       ? null
@@ -112,6 +114,12 @@ export function JournalEntryPage() {
             {formatDate(data.entry_date)} · {data.description}
           </Text>
           {data.reference && <Text c="dimmed">Reference: {data.reference}</Text>}
+          {data.currency && (
+            <Text c="dimmed">
+              Entered in {data.currency} at {data.exchange_rate} {organisation.base_currency} per{' '}
+              {data.currency}
+            </Text>
+          )}
         </div>
         <Group>
           {data.status === 'draft' && isClerk && (
@@ -175,12 +183,18 @@ export function JournalEntryPage() {
         </Alert>
       )}
 
-      <Table.ScrollContainer minWidth={560}>
+      <Table.ScrollContainer minWidth={data.currency ? 760 : 560}>
         <Table verticalSpacing="sm">
           <Table.Thead>
             <Table.Tr>
               <Table.Th>Account</Table.Th>
               <Table.Th>Note</Table.Th>
+              {data.currency && (
+                <>
+                  <Table.Th ta="right">Debit ({data.currency})</Table.Th>
+                  <Table.Th ta="right">Credit ({data.currency})</Table.Th>
+                </>
+              )}
               <Table.Th ta="right">Debit</Table.Th>
               <Table.Th ta="right">Credit</Table.Th>
             </Table.Tr>
@@ -194,6 +208,16 @@ export function JournalEntryPage() {
                   </Anchor>
                 </Table.Td>
                 <Table.Td>{line.description}</Table.Td>
+                {data.currency && (
+                  <>
+                    <Table.Td ta="right" c="dimmed">
+                      {foreignMoney(line.foreign_debit)}
+                    </Table.Td>
+                    <Table.Td ta="right" c="dimmed">
+                      {foreignMoney(line.foreign_credit)}
+                    </Table.Td>
+                  </>
+                )}
                 <Table.Td ta="right">{money(line.debit)}</Table.Td>
                 <Table.Td ta="right">{money(line.credit)}</Table.Td>
               </Table.Tr>
@@ -201,7 +225,7 @@ export function JournalEntryPage() {
           </Table.Tbody>
           <Table.Tfoot>
             <Table.Tr>
-              <Table.Th colSpan={2}>Total</Table.Th>
+              <Table.Th colSpan={data.currency ? 4 : 2}>Total</Table.Th>
               <Table.Th ta="right">{formatMoney(data.total, organisation.base_currency)}</Table.Th>
               <Table.Th ta="right">
                 {/* Added up from the lines, so an unbalanced draft is visible as one. */}

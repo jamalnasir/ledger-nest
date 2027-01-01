@@ -1,6 +1,6 @@
 """The chart of accounts a new organisation starts with. It can be changed freely."""
 
-from app.ledger.models import AccountType
+from app.ledger.models import AccountType, CashFlowSection
 
 DEFAULT_ACCOUNTS: list[tuple[str, str, AccountType]] = [
     ("1000", "Cash on hand", AccountType.ASSET),
@@ -30,3 +30,9 @@ DEFAULT_ACCOUNTS: list[tuple[str, str, AccountType]] = [
     ("6800", "Insurance", AccountType.EXPENSE),
     ("6900", "Other expenses", AccountType.EXPENSE),
 ]
+
+# Accounts whose changes do not belong in the operating section of the cash flow statement.
+DEFAULT_CASH_FLOW: dict[str, CashFlowSection] = {
+    "1500": CashFlowSection.INVESTING,
+    "2300": CashFlowSection.FINANCING,
+}

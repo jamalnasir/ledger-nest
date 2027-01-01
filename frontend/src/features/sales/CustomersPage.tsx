@@ -69,7 +69,7 @@ export function CustomersPage() {
                 <Table.Th>Email</Table.Th>
                 <Table.Th>Terms</Table.Th>
                 <Table.Th ta="right">Owes</Table.Th>
-                <Table.Th w={80} />
+                <Table.Th w={170} />
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody>
@@ -93,6 +93,15 @@ export function CustomersPage() {
                     {formatMoney(customer.balance, organisation.base_currency)}
                   </Table.Td>
                   <Table.Td ta="right">
+                    <Button
+                      variant="subtle"
+                      size="compact-sm"
+                      component={Link}
+                      to={`/sales/customers/${customer.id}/statement`}
+                      aria-label={`Statement for ${customer.name}`}
+                    >
+                      Statement
+                    </Button>
                     {canEdit && (
                       <Button
                         variant="subtle"

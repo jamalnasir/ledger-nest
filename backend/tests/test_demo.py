@@ -4,6 +4,7 @@ from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session
 
 from app.auth.models import User
+from app.banking.models import BankAccount
 from app.core.config import get_settings
 from app.demo import DEMO_ACCOUNTS, DEMO_PASSWORD, sync_demo_data
 from app.ledger.defaults import DEFAULT_ACCOUNTS
@@ -54,6 +55,7 @@ def test_demo_mode_seeds_one_account_per_role(client: TestClient, engine: Engine
             bills = session.execute(select(Bill.number, Bill.total).order_by(Bill.id))
             assert [(number, int(total)) for number, total in bills] == [(1, 2500), (2, 320)]
             assert session.scalars(select(VendorPayment.amount)).one() == 2500
+            assert session.scalars(select(BankAccount.name)).one() == "Main bank account"
 
     listed = client.get("/api/auth/demo-accounts").json()
     assert [a["role"] for a in listed] == ["owner", "admin", "accountant", "clerk", "viewer"]

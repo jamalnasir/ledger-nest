@@ -5,6 +5,7 @@ const TABS = [
   { value: '/reports', label: 'Trial balance' },
   { value: '/reports/profit-and-loss', label: 'Profit and loss' },
   { value: '/reports/balance-sheet', label: 'Balance sheet' },
+  { value: '/reports/cash-flow', label: 'Cash flow' },
   { value: '/reports/aged-receivables', label: 'Aged receivables' },
   { value: '/reports/aged-payables', label: 'Aged payables' },
 ]

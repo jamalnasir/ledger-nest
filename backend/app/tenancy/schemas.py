@@ -46,6 +46,41 @@ class MemberUpdateIn(BaseModel):
     role: Role
 
 
+class InvitationIn(BaseModel):
+    email: EmailStr
+    role: Role
+
+
+class InvitationOut(BaseModel):
+    id: int
+    email: str
+    role: Role
+    expires_at: datetime
+    created_at: datetime
+
+
+class InvitationCreatedOut(InvitationOut):
+    # The link that was emailed. Shown once, so it can also be passed on by hand when
+    # the server does not send email.
+    accept_url: str
+    # False when the server only writes emails to its log (MAIL_BACKEND=log).
+    delivery_configured: bool
+
+
+class InvitationInfoOut(BaseModel):
+    """What the holder of an invitation link is shown before accepting."""
+
+    organisation_name: str
+    email: str
+    role: Role
+    # Whether the invited address already has an account: sign in, or create one.
+    account_exists: bool
+
+
+class InvitationAcceptIn(BaseModel):
+    token: str
+
+
 class AuditEntryOut(BaseModel):
     id: int
     action: str
