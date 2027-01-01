@@ -1,11 +1,17 @@
 import { Stack, Text, Title } from '@mantine/core'
 
-export function ComingSoon({ title, summary }: { title: string; summary: string }) {
+interface Props {
+  title: string
+  summary: string
+  note?: string
+}
+
+export function ComingSoon({ title, summary, note = 'This module is not built yet.' }: Props) {
   return (
     <Stack gap="xs">
       <Title order={2}>{title}</Title>
       <Text c="dimmed">{summary}</Text>
-      <Text>This module is not built yet.</Text>
+      {note && <Text>{note}</Text>}
     </Stack>
   )
 }

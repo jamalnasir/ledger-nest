@@ -38,6 +38,10 @@ Tests use in-memory SQLite by default. Set `TEST_DATABASE_URL` to run them on My
 - **Tenant isolation.** Every table that holds an organisation's data uses the `TenantScoped`
   mixin and `tenant_table_args()`. References between such tables are composite foreign keys
   on `(tenant_id, id)`. New endpoints need a test that a second tenant cannot see the data.
+- **Every change is audited.** Call `record_audit()` in the same transaction as the change.
+  Audit entries are never updated or deleted.
+- **Endpoints state the role they need.** Use `TenantAccessDep` or `require_role()`; never
+  read an organisation's data without one of them.
 - **Money is never a float.** Use the `Money` column type (`DECIMAL(19, 4)`) and `Decimal` in
   Python. The API sends amounts as strings.
 - **Posted entries are immutable.** Corrections are reversing entries, never edits or deletes.

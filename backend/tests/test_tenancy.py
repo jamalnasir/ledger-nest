@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session, aliased
 
 from app.ledger.models import Account, AccountType
 from app.models import Base
-from app.tenancy.context import TenantContextError, tenant_context
+from app.tenancy.context import TenantContextError, bind_tenant, tenant_context
 from app.tenancy.models import Tenant
 from app.tenancy.scoping import SKIP_TENANT_FILTER, TenantScoped
 
@@ -34,6 +34,19 @@ def test_select_returns_only_the_active_tenants_rows(
         assert [a.tenant_id for a in session.scalars(select(Account))] == [first.id]
     with tenant_context(second.id):
         assert session.scalar(select(func.count(Account.id))) == 2
+
+
+def test_a_tenant_bound_to_the_session_filters_its_queries(
+    session: Session, tenants: tuple[Tenant, Tenant]
+) -> None:
+    """This is how requests work: the tenant is bound after the membership check."""
+    _, second = tenants
+    bind_tenant(session, second.id)
+    assert {a.tenant_id for a in session.scalars(select(Account))} == {second.id}
+    account = Account(code="4000", name="Sales", type=AccountType.INCOME)
+    session.add(account)
+    session.flush()
+    assert account.tenant_id == second.id
 
 
 def test_new_rows_get_the_active_tenant(session: Session, tenants: tuple[Tenant, Tenant]) -> None:

@@ -1,3 +1,5 @@
+import type { TokenResponse } from './types.ts'
+
 export class ApiError extends Error {
   readonly status: number
 
@@ -8,21 +10,110 @@ export class ApiError extends Error {
   }
 }
 
-/** Calls the LedgerNest API under /api and returns the parsed JSON body. */
-export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`/api${path}`, {
-    credentials: 'same-origin',
-    ...init,
-    headers: { Accept: 'application/json', ...init?.headers },
-  })
+// The access token lives only in memory, so a script injected into the page cannot read it
+// from storage. After a reload it is restored from the httpOnly refresh cookie.
+let accessToken: string | null = null
+let activeOrganisationId: number | null = null
+let refreshInFlight: Promise<TokenResponse | null> | null = null
+const signedOutListeners = new Set<() => void>()
 
-  if (!response.ok) {
-    const body: unknown = await response.json().catch(() => null)
-    const detail =
-      typeof body === 'object' && body !== null && 'detail' in body
-        ? String(body.detail)
-        : response.statusText
-    throw new ApiError(response.status, detail)
+export function setAccessToken(token: string | null): void {
+  accessToken = token
+}
+
+export function setActiveOrganisationId(id: number | null): void {
+  activeOrganisationId = id
+}
+
+/** Called when the session can no longer be refreshed. Returns an unsubscribe function. */
+export function onSignedOut(listener: () => void): () => void {
+  signedOutListeners.add(listener)
+  return () => signedOutListeners.delete(listener)
+}
+
+async function errorFrom(response: Response): Promise<ApiError> {
+  const body: unknown = await response.json().catch(() => null)
+  let message = response.statusText || `Request failed (${response.status})`
+  if (typeof body === 'object' && body !== null && 'detail' in body) {
+    const detail = body.detail
+    if (typeof detail === 'string') {
+      message = detail
+    } else if (Array.isArray(detail) && detail.length > 0) {
+      // Validation errors: show the first message.
+      const first: unknown = detail[0]
+      if (typeof first === 'object' && first !== null && 'msg' in first) {
+        message = String(first.msg)
+      }
+    }
   }
+  return new ApiError(response.status, message)
+}
+
+/**
+ * Exchanges the refresh cookie for a new access token. Concurrent callers share one
+ * request, because each refresh token can be used only once.
+ */
+export function refreshSession(): Promise<TokenResponse | null> {
+  refreshInFlight ??= (async () => {
+    try {
+      const response = await fetch('/api/auth/refresh', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { Accept: 'application/json' },
+      })
+      if (!response.ok) {
+        accessToken = null
+        return null
+      }
+      const tokens = (await response.json()) as TokenResponse
+      accessToken = tokens.access_token
+      return tokens
+    } catch {
+      return null
+    } finally {
+      refreshInFlight = null
+    }
+  })()
+  return refreshInFlight
+}
+
+interface ApiOptions {
+  method?: string
+  body?: unknown
+  /** Set to false for the sign-in endpoints, which need no access token. */
+  auth?: boolean
+}
+
+/** Calls the LedgerNest API under /api and returns the parsed JSON body. */
+export async function apiFetch<T>(path: string, options: ApiOptions = {}): Promise<T> {
+  const { method = 'GET', body, auth = true } = options
+
+  const send = () => {
+    const headers: Record<string, string> = { Accept: 'application/json' }
+    if (body !== undefined) headers['Content-Type'] = 'application/json'
+    if (auth && accessToken) headers.Authorization = `Bearer ${accessToken}`
+    if (auth && activeOrganisationId !== null) {
+      headers['X-Organisation-Id'] = String(activeOrganisationId)
+    }
+    return fetch(`/api${path}`, {
+      method,
+      headers,
+      credentials: 'same-origin',
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+  }
+
+  let response = await send()
+  if (response.status === 401 && auth) {
+    // The access token has probably expired: refresh once and retry.
+    if (await refreshSession()) {
+      response = await send()
+    } else {
+      signedOutListeners.forEach((listener) => listener())
+    }
+  }
+
+  if (!response.ok) throw await errorFrom(response)
+  if (response.status === 204) return undefined as T
   return (await response.json()) as T
 }

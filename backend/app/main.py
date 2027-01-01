@@ -1,8 +1,10 @@
 from fastapi import APIRouter, FastAPI
 
+from app.auth.router import router as auth_router
 from app.core import health
 from app.core.config import get_settings
 from app.tenancy import scoping as _tenant_scoping  # noqa: F401
+from app.tenancy.router import router as organisations_router
 
 # Importing `scoping` above registers the tenant-isolation session events.
 
@@ -18,6 +20,8 @@ def create_app() -> FastAPI:
 
     api = APIRouter(prefix="/api")
     api.include_router(health.router)
+    api.include_router(auth_router)
+    api.include_router(organisations_router)
     application.include_router(api)
     return application
 

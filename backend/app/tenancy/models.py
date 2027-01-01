@@ -7,11 +7,23 @@ from app.core.db import Base, BigId, IdMixin, TimestampMixin
 
 
 class Role(enum.StrEnum):
+    """Roles, from most to least powerful. Each role can do everything the ones below it can."""
+
     OWNER = "owner"
     ADMIN = "admin"
     ACCOUNTANT = "accountant"
     CLERK = "clerk"
     VIEWER = "viewer"
+
+    @property
+    def rank(self) -> int:
+        return _ROLE_RANK[self]
+
+    def at_least(self, minimum: "Role") -> bool:
+        return self.rank >= minimum.rank
+
+
+_ROLE_RANK = {Role.VIEWER: 0, Role.CLERK: 1, Role.ACCOUNTANT: 2, Role.ADMIN: 3, Role.OWNER: 4}
 
 
 class Tenant(IdMixin, TimestampMixin, Base):

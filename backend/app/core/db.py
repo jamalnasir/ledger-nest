@@ -1,11 +1,23 @@
 from collections.abc import Iterator
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from functools import lru_cache
 from typing import Annotated
 
-from sqlalchemy import BigInteger, DateTime, Engine, Integer, MetaData, Numeric, create_engine, func
+from fastapi import Depends
+from sqlalchemy import (
+    BigInteger,
+    DateTime,
+    Dialect,
+    Engine,
+    Integer,
+    MetaData,
+    Numeric,
+    create_engine,
+    func,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
+from sqlalchemy.types import TypeDecorator
 
 from app.core.config import get_settings
 
@@ -23,6 +35,31 @@ BigId = BigInteger().with_variant(Integer, "sqlite")
 
 # Money is always DECIMAL(19, 4). Never use floats for amounts.
 Money = Annotated[Decimal, mapped_column(Numeric(19, 4))]
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+class UtcDateTime(TypeDecorator[datetime]):
+    """A timestamp that is always timezone-aware UTC in Python.
+
+    MySQL DATETIME has no time zone, so values are stored as naive UTC and made aware
+    again when read. Use this for any timestamp that Python code compares or computes with.
+    """
+
+    impl = DateTime
+    cache_ok = True
+
+    def process_bind_param(self, value: datetime | None, dialect: Dialect) -> datetime | None:
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            raise ValueError("Naive datetime: pass a timezone-aware value.")
+        return value.astimezone(UTC).replace(tzinfo=None)
+
+    def process_result_value(self, value: datetime | None, dialect: Dialect) -> datetime | None:
+        return None if value is None else value.replace(tzinfo=UTC)
 
 
 class Base(DeclarativeBase):
@@ -52,3 +89,6 @@ def get_session() -> Iterator[Session]:
     """FastAPI dependency: one session per request."""
     with SessionFactory(bind=get_engine()) as session:
         yield session
+
+
+SessionDep = Annotated[Session, Depends(get_session)]

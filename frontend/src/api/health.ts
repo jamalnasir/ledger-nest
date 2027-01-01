@@ -10,6 +10,6 @@ export interface Readiness {
 export function useReadiness() {
   return useQuery({
     queryKey: ['health', 'ready'],
-    queryFn: () => apiFetch<Readiness>('/health/ready'),
+    queryFn: () => apiFetch<Readiness>('/health/ready', { auth: false }),
   })
 }

@@ -1,18 +1,15 @@
 from fastapi.testclient import TestClient
 
 from app.auth.security import hash_password, verify_password
-from app.main import app
-
-client = TestClient(app)
 
 
-def test_liveness() -> None:
+def test_liveness(client: TestClient) -> None:
     response = client.get("/api/health")
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
 
 
-def test_readiness_checks_the_database() -> None:
+def test_readiness_checks_the_database(client: TestClient) -> None:
     response = client.get("/api/health/ready")
     assert response.status_code == 200
     assert response.json()["database"] == "ok"

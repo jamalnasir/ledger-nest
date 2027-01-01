@@ -27,7 +27,7 @@ from sqlalchemy.schema import SchemaItem
 from sqlalchemy.sql import visitors
 
 from app.core.db import BigId
-from app.tenancy.context import TenantContextError, require_current_tenant_id
+from app.tenancy.context import TenantContextError, require_tenant_id
 
 # Execution option for the rare platform-level query that must cross tenants
 # (for example a maintenance job). Every use should be reviewed.
@@ -69,7 +69,7 @@ def _filter_by_tenant(state: ORMExecuteState) -> None:
     if not _references_scoped_table(state.statement):
         return
 
-    tenant_id = require_current_tenant_id()
+    tenant_id = require_tenant_id(state.session)
 
     # The filter below only reaches statements that SQLAlchemy compiles as ORM queries on a
     # tenant-scoped entity. Shapes it cannot reach are refused instead of running unfiltered:
@@ -104,7 +104,7 @@ def _check_tenant_on_flush(session: Session, _flush_context: Any, _instances: An
     if not scoped:
         return
 
-    tenant_id = require_current_tenant_id()
+    tenant_id = require_tenant_id(session)
     for obj in scoped:
         if obj.tenant_id is None:
             obj.tenant_id = tenant_id

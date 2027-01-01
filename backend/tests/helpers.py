@@ -1,0 +1,41 @@
+from dataclasses import dataclass
+
+from fastapi.testclient import TestClient
+
+PASSWORD = "a long test passphrase"
+
+
+@dataclass(frozen=True)
+class Account:
+    """A registered user and the organisation created with them."""
+
+    email: str
+    token: str
+    organisation_id: int
+
+    @property
+    def headers(self) -> dict[str, str]:
+        return {
+            "Authorization": f"Bearer {self.token}",
+            "X-Organisation-Id": str(self.organisation_id),
+        }
+
+    @property
+    def bearer(self) -> dict[str, str]:
+        return {"Authorization": f"Bearer {self.token}"}
+
+
+def register(client: TestClient, email: str, organisation: str = "Acme Ltd") -> Account:
+    response = client.post(
+        "/api/auth/register",
+        json={
+            "email": email,
+            "password": PASSWORD,
+            "full_name": email.split("@")[0].title(),
+            "organisation_name": organisation,
+        },
+    )
+    assert response.status_code == 201, response.text
+    token = response.json()["access_token"]
+    me = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"}).json()
+    return Account(email=email, token=token, organisation_id=me["organisations"][0]["id"])
