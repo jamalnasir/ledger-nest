@@ -8,9 +8,9 @@
 Open-source, multi-tenant double-entry accounting system, built with FastAPI, MySQL and React,
 and run with Docker Compose.
 
-> **Status: early development.** Sign-in, organisations, roles, the audit log and the general
-> ledger with its financial statements work; sales, purchases and banking are not built yet.
-> Do not use it for real books.
+> **Status: early development.** Sign-in, organisations, roles, the audit log, the general
+> ledger with its financial statements, and sales invoicing work; purchases and banking are
+> not built yet. Do not use it for real books.
 
 ## What is here today
 
@@ -34,8 +34,15 @@ and run with Docker Compose.
   - profit and loss for any date range, and balance sheet as of any date
   - year-end closing, which moves the year's profit or loss to retained earnings and can
     be undone by reopening the year
+- Sales and receivables:
+  - customers with payment terms, and tax rates
+  - invoices: drafts, posting, and voiding; posting numbers the invoice and posts its
+    journal entry (receivables, income and tax)
+  - payments received, shared out over one or more invoices, with partial payments
+  - aged receivables as of any date
 - React app: sign-in and sign-up, organisation switcher, journal entries, chart of accounts,
-  periods and year-end closing, reports, members and audit log screens
+  periods and year-end closing, customers, invoices, payments, reports, members and audit
+  log screens
 - Docker Compose stack: MySQL, Redis, migrations, API, Celery worker, nginx web
 - CI: lint, type checks, tests on MySQL, migration check, Docker builds, secret scan
 
@@ -51,8 +58,8 @@ Open <http://localhost:8080>. The API documentation is at <http://localhost:8080
 ### Demo logins
 
 Set `DEMO_MODE=true` in `.env` and start the stack. This creates a demo organisation with one
-account per role and a few posted journal entries, and shows one-click demo logins on the
-sign-in page. The demo password is
+account per role, a few posted journal entries, two customers with an invoice each, and
+shows one-click demo logins on the sign-in page. The demo password is
 public, so keep demo mode off for any installation that holds real data. Setting it back to
 `false` deactivates the demo accounts on the next start.
 
@@ -68,7 +75,8 @@ For development with hot reload, see [CONTRIBUTING.md](CONTRIBUTING.md).
 | `backend/app/audit` | Append-only audit log |
 | `backend/app/demo.py` | Demo accounts, controlled by `DEMO_MODE` |
 | `backend/app/ledger` | General ledger: accounts, periods, journal entries, trial balance |
-| `backend/app/{sales,purchases,banking,reports}` | Placeholders for later modules |
+| `backend/app/sales` | Customers, tax rates, invoices, payments received, aged receivables |
+| `backend/app/{purchases,banking,reports}` | Placeholders for later modules |
 | `backend/alembic` | Database migrations |
 | `frontend/src` | React app: `api`, `components`, `features`, `routes`, `utils` |
 | `docs` | Logo files |
@@ -91,7 +99,8 @@ All organisations share one database. Isolation has three layers:
    and password reset are still to come)
 2. ~~General ledger: journals, posting and reversal, periods, trial balance, profit and
    loss, balance sheet, year-end closing~~ (done; multi-currency entries are still to come)
-3. Sales and receivables
+3. ~~Sales and receivables: customers, invoices, payments received, aged receivables~~
+   (done; credit notes, customer statements, and invoices as PDF or email are still to come)
 4. Purchases and payables
 5. Banking and reconciliation
 6. More reports: cash flow, comparatives, exports

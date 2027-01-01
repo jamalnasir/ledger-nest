@@ -5,6 +5,7 @@ const TABS = [
   { value: '/reports', label: 'Trial balance' },
   { value: '/reports/profit-and-loss', label: 'Profit and loss' },
   { value: '/reports/balance-sheet', label: 'Balance sheet' },
+  { value: '/reports/aged-receivables', label: 'Aged receivables' },
 ]
 
 export function ReportsLayout() {
@@ -17,7 +18,7 @@ export function ReportsLayout() {
     <Stack>
       <div>
         <Title order={2}>Reports</Title>
-        <Text c="dimmed">Read from posted journal entries. Drafts are not included.</Text>
+        <Text c="dimmed">Read from posted entries, invoices and payments. Drafts are not included.</Text>
       </div>
       <Tabs value={active} onChange={(value) => value && void navigate(value)}>
         <Tabs.List>

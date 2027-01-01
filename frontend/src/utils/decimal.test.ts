@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { fromUnits, isAmount, toUnits } from './decimal.ts'
+import { currencyPlaces, fromUnits, isAmount, multiplyUnits, toUnits } from './decimal.ts'
 
 describe('decimal amounts', () => {
   it('reads amounts exactly', () => {
@@ -33,5 +33,18 @@ describe('decimal amounts', () => {
     expect(isAmount('1250.12345')).toBe(false)
     expect(isAmount('-1')).toBe(false)
     expect(isAmount('')).toBe(false)
+  })
+
+  it('multiplies and rounds half up', () => {
+    expect(fromUnits(multiplyUnits(toUnits('3'), toUnits('19.99'), 2))).toBe('59.97')
+    expect(fromUnits(multiplyUnits(toUnits('0.5'), toUnits('0.01'), 2))).toBe('0.01')
+    expect(fromUnits(multiplyUnits(toUnits('1.5'), toUnits('3'), 0))).toBe('5.00')
+    // 10% of 59.97 is 5.997.
+    expect(fromUnits(multiplyUnits(toUnits('59.97'), toUnits('10'), 2, 100n))).toBe('6.00')
+    expect(fromUnits(multiplyUnits(toUnits('59.97'), toUnits('10'), 3, 100n))).toBe('5.997')
+  })
+
+  it('knows how many decimal places a currency uses', () => {
+    expect([currencyPlaces('USD'), currencyPlaces('JPY'), currencyPlaces('KWD')]).toEqual([2, 0, 3])
   })
 })

@@ -12,7 +12,6 @@ from typing import Any
 from sqlalchemy import (
     CheckConstraint,
     Date,
-    Enum,
     ForeignKey,
     ForeignKeyConstraint,
     Index,
@@ -30,16 +29,10 @@ from app.core.db import (
     Money,
     TimestampMixin,
     UtcDateTime,
+    str_enum,
     utcnow_seconds,
 )
 from app.tenancy.scoping import TenantScoped, tenant_table_args
-
-
-def _enum(enum_class: type[enum.Enum]) -> Enum:
-    """Stores an enum as its lowercase value in a VARCHAR, the same on every database."""
-    return Enum(
-        enum_class, native_enum=False, length=20, values_callable=lambda e: [m.value for m in e]
-    )
 
 
 class AccountType(enum.StrEnum):
@@ -74,7 +67,7 @@ class Account(IdMixin, TenantScoped, TimestampMixin, Base):
 
     code: Mapped[str] = mapped_column(String(20))
     name: Mapped[str] = mapped_column(String(200))
-    type: Mapped[AccountType] = mapped_column(_enum(AccountType))
+    type: Mapped[AccountType] = mapped_column(str_enum(AccountType))
     parent_id: Mapped[int | None] = mapped_column(BigId)
     is_active: Mapped[bool] = mapped_column(default=True)
 
@@ -115,7 +108,7 @@ class Period(IdMixin, TenantScoped, TimestampMixin, Base):
     name: Mapped[str] = mapped_column(String(50))
     start_date: Mapped[date] = mapped_column(Date)
     end_date: Mapped[date] = mapped_column(Date)
-    status: Mapped[PeriodStatus] = mapped_column(_enum(PeriodStatus), default=PeriodStatus.OPEN)
+    status: Mapped[PeriodStatus] = mapped_column(str_enum(PeriodStatus), default=PeriodStatus.OPEN)
 
 
 class EntryStatus(enum.StrEnum):
@@ -155,7 +148,7 @@ class JournalEntry(IdMixin, TenantScoped, Base):
     )
 
     number: Mapped[int | None] = mapped_column(BigId)
-    status: Mapped[EntryStatus] = mapped_column(_enum(EntryStatus), default=EntryStatus.DRAFT)
+    status: Mapped[EntryStatus] = mapped_column(str_enum(EntryStatus), default=EntryStatus.DRAFT)
     entry_date: Mapped[date] = mapped_column(Date)
     description: Mapped[str] = mapped_column(String(500))
     reference: Mapped[str | None] = mapped_column(String(100))
@@ -164,6 +157,10 @@ class JournalEntry(IdMixin, TenantScoped, Base):
     # Set on a year-end closing entry and on the entry that undoes one. These move profit
     # to retained earnings, so the profit and loss report leaves them out.
     closes_fiscal_year_id: Mapped[int | None] = mapped_column(BigId)
+    # Set on an entry that a document posted, such as an invoice, and on the entry that
+    # undoes it. Such an entry is reversed by voiding its document, not by hand.
+    source_type: Mapped[str | None] = mapped_column(String(30))
+    source_id: Mapped[int | None] = mapped_column(BigId)
     # A client-chosen key: sending the same request twice creates one entry, not two.
     idempotency_key: Mapped[str | None] = mapped_column(String(100))
     idempotency_hash: Mapped[str | None] = mapped_column(String(64))

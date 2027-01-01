@@ -1,3 +1,4 @@
+import enum
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -10,6 +11,7 @@ from sqlalchemy import (
     DateTime,
     Dialect,
     Engine,
+    Enum,
     Integer,
     MetaData,
     Numeric,
@@ -35,6 +37,13 @@ BigId = BigInteger().with_variant(Integer, "sqlite")
 
 # Money is always DECIMAL(19, 4). Never use floats for amounts.
 Money = Annotated[Decimal, mapped_column(Numeric(19, 4))]
+
+
+def str_enum(enum_class: type[enum.Enum]) -> Enum:
+    """Stores an enum as its lowercase value in a VARCHAR, the same on every database."""
+    return Enum(
+        enum_class, native_enum=False, length=20, values_callable=lambda e: [m.value for m in e]
+    )
 
 
 def utcnow() -> datetime:

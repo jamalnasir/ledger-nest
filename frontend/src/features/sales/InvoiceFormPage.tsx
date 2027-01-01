@@ -1,0 +1,404 @@
+import { zodResolver } from '@hookform/resolvers/zod'
+import {
+  Alert,
+  Button,
+  CloseButton,
+  Group,
+  Loader,
+  NativeSelect,
+  Stack,
+  Table,
+  Text,
+  Textarea,
+  TextInput,
+  Title,
+} from '@mantine/core'
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { useFieldArray, useForm, useWatch } from 'react-hook-form'
+import { Link, useNavigate, useParams } from 'react-router'
+import { z } from 'zod'
+
+import { apiFetch } from '../../api/client.ts'
+import type { LedgerAccount } from '../../api/ledger-types.ts'
+import type { Customer, Invoice, TaxRate } from '../../api/sales-types.ts'
+import { roleAtLeast } from '../../api/types.ts'
+import { FormError } from '../../components/FormError.tsx'
+import { todayIso } from '../../utils/dates.ts'
+import { currencyPlaces, fromUnits, isAmount, multiplyUnits, toUnits } from '../../utils/decimal.ts'
+import { formatMoney } from '../../utils/money.ts'
+import { useOrganisation } from '../auth/auth-context.ts'
+import { postableAccounts, useAccounts } from '../ledger/ledger-api.ts'
+import {
+  percentLabel,
+  useCustomers,
+  useRefreshSales,
+  useSalesKey,
+  useTaxRates,
+} from './sales-api.ts'
+
+const lineSchema = z.object({
+  description: z.string().trim().min(1, 'Describe the line').max(255),
+  quantity: z
+    .string()
+    .trim()
+    .refine((value) => isAmount(value) && toUnits(value) > 0n, 'Enter a quantity'),
+  unit_price: z
+    .string()
+    .trim()
+    .refine((value) => isAmount(value), 'Use a price like 1250.00'),
+  account_id: z.string().min(1, 'Choose an account'),
+  tax_rate_id: z.string(),
+})
+
+const schema = z
+  .object({
+    customer_id: z.string().min(1, 'Choose a customer'),
+    invoice_date: z.string().min(1, 'Choose a date'),
+    due_date: z.string(),
+    reference: z.string().trim().max(100),
+    notes: z.string().trim().max(1000),
+    lines: z.array(lineSchema).min(1),
+  })
+  .refine((values) => !values.due_date || values.due_date >= values.invoice_date, {
+    message: 'The due date is before the invoice date',
+    path: ['due_date'],
+  })
+
+type FormValues = z.infer<typeof schema>
+
+/** Creates an invoice, or edits a draft when the address has an invoice id. */
+export function InvoiceFormPage() {
+  const { invoiceId } = useParams()
+  const key = useSalesKey()
+  const accounts = useAccounts()
+  const customers = useCustomers()
+  const taxRates = useTaxRates()
+  const invoice = useQuery({
+    queryKey: key('invoice', invoiceId),
+    queryFn: () => apiFetch<Invoice>(`/sales/invoices/${invoiceId}`),
+    enabled: invoiceId !== undefined,
+  })
+
+  const error = accounts.error ?? customers.error ?? taxRates.error ?? invoice.error
+  if (error) return <FormError error={error} />
+  if (!accounts.data || !customers.data || !taxRates.data) return <Loader aria-label="Loading" />
+  if (invoiceId !== undefined && !invoice.data) return <Loader aria-label="Loading" />
+  if (invoice.data && invoice.data.status !== 'draft') {
+    return (
+      <Alert color="yellow" variant="light">
+        This invoice is {invoice.data.status} and cannot be changed.{' '}
+        <Link to={`/sales/invoices/${invoice.data.id}`}>Open it</Link> instead.
+      </Alert>
+    )
+  }
+  if (customers.data.length === 0) {
+    return (
+      <Alert color="blue" variant="light">
+        Add a customer first, on the <Link to="/sales/customers">Customers</Link> page.
+      </Alert>
+    )
+  }
+  return (
+    <InvoiceForm
+      // The key gives an edited draft a fresh form if the address changes to another invoice.
+      key={invoiceId ?? 'new'}
+      accounts={accounts.data}
+      customers={customers.data}
+      taxRates={taxRates.data}
+      invoice={invoice.data}
+    />
+  )
+}
+
+interface FormProps {
+  accounts: LedgerAccount[]
+  customers: Customer[]
+  taxRates: TaxRate[]
+  invoice?: Invoice
+}
+
+function InvoiceForm({ accounts, customers, taxRates, invoice }: FormProps) {
+  const organisation = useOrganisation()
+  const navigate = useNavigate()
+  const refresh = useRefreshSales()
+  const canPost = roleAtLeast(organisation.role, 'accountant')
+  const places = currencyPlaces(organisation.base_currency)
+  const money = (units: bigint) => formatMoney(fromUnits(units), organisation.base_currency)
+
+  const incomeAccounts = postableAccounts(accounts).filter((a) => a.type === 'income')
+  // Sales is 4000 in the default chart; otherwise the first income account.
+  const defaultAccount = String(
+    (incomeAccounts.find((a) => a.code === '4000') ?? incomeAccounts[0])?.id ?? '',
+  )
+  const blankLine = {
+    description: '',
+    quantity: '1',
+    unit_price: '',
+    account_id: defaultAccount,
+    tax_rate_id: '',
+  }
+  const shown = (value: string) => fromUnits(toUnits(value))
+
+  const form = useForm<FormValues>({
+    resolver: zodResolver(schema),
+    defaultValues: invoice
+      ? {
+          customer_id: String(invoice.customer_id),
+          invoice_date: invoice.invoice_date,
+          due_date: invoice.due_date,
+          reference: invoice.reference ?? '',
+          notes: invoice.notes ?? '',
+          lines: invoice.lines.map((line) => ({
+            description: line.description,
+            quantity: shown(line.quantity).replace(/\.00$/, ''),
+            unit_price: shown(line.unit_price),
+            account_id: String(line.account_id),
+            tax_rate_id: line.tax_rate_id === null ? '' : String(line.tax_rate_id),
+          })),
+        }
+      : {
+          customer_id: '',
+          invoice_date: todayIso(),
+          due_date: '',
+          reference: '',
+          notes: '',
+          lines: [blankLine],
+        },
+  })
+  const lines = useFieldArray({ control: form.control, name: 'lines' })
+  const watched = useWatch({ control: form.control, name: 'lines' })
+  const customerId = useWatch({ control: form.control, name: 'customer_id' })
+  const customer = customers.find((c) => String(c.id) === customerId)
+
+  // A preview: the server works the amounts out again when the invoice is saved.
+  const rateOf = (id: string) => taxRates.find((rate) => String(rate.id) === id)?.rate ?? '0'
+  const amounts = watched.map((line) => {
+    const amount = multiplyUnits(toUnits(line.quantity ?? ''), toUnits(line.unit_price ?? ''), places)
+    return { amount, tax: multiplyUnits(amount, toUnits(rateOf(line.tax_rate_id ?? '')), places, 100n) }
+  })
+  const subtotal = amounts.reduce((sum, line) => sum + line.amount, 0n)
+  const tax = amounts.reduce((sum, line) => sum + line.tax, 0n)
+
+  const save = useMutation({
+    mutationFn: async ({ values, post }: { values: FormValues; post: boolean }) => {
+      const body = {
+        customer_id: Number(values.customer_id),
+        invoice_date: values.invoice_date,
+        due_date: values.due_date || null,
+        reference: values.reference || null,
+        notes: values.notes || null,
+        lines: values.lines.map((line) => ({
+          description: line.description,
+          quantity: line.quantity,
+          unit_price: line.unit_price,
+          account_id: Number(line.account_id),
+          tax_rate_id: line.tax_rate_id ? Number(line.tax_rate_id) : null,
+        })),
+      }
+      if (!invoice) {
+        return apiFetch<Invoice>('/sales/invoices', { method: 'POST', body: { ...body, post } })
+      }
+      const path = `/sales/invoices/${invoice.id}`
+      const saved = await apiFetch<Invoice>(path, { method: 'PUT', body })
+      return post ? apiFetch<Invoice>(`${path}/post`, { method: 'POST' }) : saved
+    },
+    onSuccess: async (saved) => {
+      await refresh()
+      await navigate(`/sales/invoices/${saved.id}`)
+    },
+  })
+  const submit = (post: boolean) => form.handleSubmit((values) => save.mutate({ values, post }))
+  const errors = form.formState.errors
+
+  // An inactive customer or tax rate stays in the list only if this draft already uses it.
+  const customerOptions = customers.filter((c) => c.is_active || c.id === invoice?.customer_id)
+  const used = new Set(invoice?.lines.map((line) => line.tax_rate_id))
+  const taxOptions = [
+    { value: '', label: 'No tax' },
+    ...taxRates
+      .filter((rate) => rate.is_active || used.has(rate.id))
+      .map((rate) => ({
+        value: String(rate.id),
+        label: `${rate.name} (${percentLabel(rate.rate)})`,
+      })),
+  ]
+
+  return (
+    <form onSubmit={submit(false)} noValidate>
+      <Stack>
+        <Title order={3}>{invoice ? 'Edit draft invoice' : 'New invoice'}</Title>
+        <FormError error={save.error} />
+        <Group align="flex-start">
+          <NativeSelect
+            label="Customer"
+            miw={240}
+            data={[
+              { value: '', label: 'Choose a customer' },
+              ...customerOptions.map((c) => ({ value: String(c.id), label: c.name })),
+            ]}
+            error={errors.customer_id?.message}
+            {...form.register('customer_id')}
+          />
+          <TextInput
+            label="Invoice date"
+            type="date"
+            error={errors.invoice_date?.message}
+            {...form.register('invoice_date')}
+          />
+          <TextInput
+            label="Due date"
+            type="date"
+            description={
+              customer
+                ? `Empty: ${customer.payment_terms_days} days after the invoice date`
+                : 'Empty: the customer’s payment terms'
+            }
+            error={errors.due_date?.message}
+            {...form.register('due_date')}
+          />
+          <TextInput
+            label="Reference"
+            description="Optional, such as an order number"
+            error={errors.reference?.message}
+            {...form.register('reference')}
+          />
+        </Group>
+
+        <Table.ScrollContainer minWidth={720}>
+          <Table verticalSpacing="xs">
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th>Description</Table.Th>
+                <Table.Th w={80}>Quantity</Table.Th>
+                <Table.Th w={110}>Unit price</Table.Th>
+                <Table.Th w={160}>Income account</Table.Th>
+                <Table.Th w={140}>Tax</Table.Th>
+                <Table.Th w={100} ta="right">
+                  Amount
+                </Table.Th>
+                <Table.Th w={36} />
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody>
+              {lines.fields.map((field, index) => (
+                <Table.Tr key={field.id} style={{ verticalAlign: 'top' }}>
+                  <Table.Td>
+                    <TextInput
+                      aria-label={`Description, line ${index + 1}`}
+                      error={errors.lines?.[index]?.description?.message}
+                      {...form.register(`lines.${index}.description`)}
+                    />
+                  </Table.Td>
+                  <Table.Td>
+                    <TextInput
+                      aria-label={`Quantity, line ${index + 1}`}
+                      inputMode="decimal"
+                      ta="right"
+                      error={errors.lines?.[index]?.quantity?.message}
+                      {...form.register(`lines.${index}.quantity`)}
+                    />
+                  </Table.Td>
+                  <Table.Td>
+                    <TextInput
+                      aria-label={`Unit price, line ${index + 1}`}
+                      inputMode="decimal"
+                      ta="right"
+                      error={errors.lines?.[index]?.unit_price?.message}
+                      {...form.register(`lines.${index}.unit_price`)}
+                    />
+                  </Table.Td>
+                  <Table.Td>
+                    <NativeSelect
+                      aria-label={`Income account, line ${index + 1}`}
+                      data={[
+                        { value: '', label: 'Choose an account' },
+                        ...incomeAccounts.map((a) => ({
+                          value: String(a.id),
+                          label: `${a.code} ${a.name}`,
+                        })),
+                      ]}
+                      error={errors.lines?.[index]?.account_id?.message}
+                      {...form.register(`lines.${index}.account_id`)}
+                    />
+                  </Table.Td>
+                  <Table.Td>
+                    <NativeSelect
+                      aria-label={`Tax, line ${index + 1}`}
+                      data={taxOptions}
+                      {...form.register(`lines.${index}.tax_rate_id`)}
+                    />
+                  </Table.Td>
+                  <Table.Td ta="right" pt="md">
+                    {money(amounts[index]?.amount ?? 0n)}
+                  </Table.Td>
+                  <Table.Td>
+                    <CloseButton
+                      aria-label={`Remove line ${index + 1}`}
+                      disabled={lines.fields.length <= 1}
+                      onClick={() => lines.remove(index)}
+                    />
+                  </Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+        </Table.ScrollContainer>
+
+        <Group justify="space-between" align="flex-start">
+          <Button variant="subtle" onClick={() => lines.append(blankLine)}>
+            Add line
+          </Button>
+          <Table w={280} withRowBorders={false} verticalSpacing={4} aria-label="Invoice totals">
+            <Table.Tbody>
+              <Table.Tr>
+                <Table.Td>Subtotal</Table.Td>
+                <Table.Td ta="right">{money(subtotal)}</Table.Td>
+              </Table.Tr>
+              <Table.Tr>
+                <Table.Td>Tax</Table.Td>
+                <Table.Td ta="right">{money(tax)}</Table.Td>
+              </Table.Tr>
+              <Table.Tr>
+                <Table.Th>Total</Table.Th>
+                <Table.Th ta="right">{money(subtotal + tax)}</Table.Th>
+              </Table.Tr>
+            </Table.Tbody>
+          </Table>
+        </Group>
+
+        <Textarea
+          label="Notes"
+          description="Optional"
+          autosize
+          minRows={2}
+          maw={560}
+          error={errors.notes?.message}
+          {...form.register('notes')}
+        />
+
+        <Group>
+          <Button type="submit" variant={canPost ? 'default' : 'filled'} loading={save.isPending}>
+            Save draft
+          </Button>
+          {canPost && (
+            <Button onClick={submit(true)} disabled={subtotal + tax === 0n} loading={save.isPending}>
+              Post invoice
+            </Button>
+          )}
+          <Button
+            variant="subtle"
+            component={Link}
+            to={invoice ? `/sales/invoices/${invoice.id}` : '/sales'}
+          >
+            Cancel
+          </Button>
+        </Group>
+        <Text c="dimmed" size="sm">
+          {canPost
+            ? 'Posting gives the invoice its number and records it in the ledger. After that it cannot be changed, only voided.'
+            : 'Your role can save drafts. An accountant posts them.'}
+        </Text>
+      </Stack>
+    </form>
+  )
+}

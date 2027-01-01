@@ -64,6 +64,9 @@ export interface JournalEntrySummary {
   reversed_by_id: number | null
   /** A year-end closing entry, or the entry that undoes one. */
   is_closing: boolean
+  /** The document that posted this entry, if any. Voiding the document undoes the entry. */
+  source_type: 'invoice' | 'customer_payment' | null
+  source_id: number | null
   created_at: string
   posted_at: string | null
 }

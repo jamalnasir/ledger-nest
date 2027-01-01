@@ -24,6 +24,15 @@ from app.ledger.common import Actor
 from app.ledger.models import Account, JournalEntry
 from app.ledger.schemas import JournalEntryIn, JournalLineIn
 from app.ledger.setup import set_up_ledger
+from app.sales import customers, invoices, payments, settings
+from app.sales.schemas import (
+    AllocationIn,
+    CustomerIn,
+    InvoiceIn,
+    InvoiceLineIn,
+    PaymentIn,
+    TaxRateIn,
+)
 from app.tenancy.context import tenant_context
 from app.tenancy.models import Membership, Role, Tenant
 
@@ -45,14 +54,57 @@ DEMO_ENTRIES: list[tuple[int, str, str, str, str]] = [
     (2, "Owner's investment", "1010", "3000", "50000"),
     (5, "Office equipment", "1500", "1010", "8400"),
     (10, "Office rent for January", "6100", "1010", "2500"),
-    (15, "Sales on credit", "1100", "4000", "12750"),
-    (20, "Payment received from customer", "1010", "1100", "7500"),
     (28, "Salaries for January", "6000", "1010", "6200"),
+]
+# Sample invoices: (day of January, customer, what was sold, amount, paid in full?).
+DEMO_INVOICES: list[tuple[int, str, str, str, bool]] = [
+    (12, "Northwind Traders", "Website redesign", "7500", True),
+    (15, "Contoso Ltd", "Consulting, January", "5250", False),
 ]
 
 
+def _add_sample_sales(
+    session: Session, actor: Actor, accounts: dict[str, int], today: date
+) -> None:
+    """Two customers with an invoice each, one of them paid, and a tax rate to try out."""
+    settings.create_tax_rate(
+        session,
+        actor,
+        TaxRateIn(name="Sales tax 10%", rate=Decimal(10), account_id=accounts["2100"]),
+    )
+    for day, name, sold, amount, paid in DEMO_INVOICES:
+        customer = customers.create_customer(session, actor, CustomerIn(name=name))
+        on = min(date(today.year, 1, day), today)
+        invoice = invoices.create_draft(
+            session,
+            actor,
+            InvoiceIn(
+                customer_id=customer.id,
+                invoice_date=on,
+                lines=[
+                    InvoiceLineIn(
+                        description=sold, unit_price=Decimal(amount), account_id=accounts["4000"]
+                    )
+                ],
+            ),
+        )
+        invoices.post_invoice(session, actor, invoice)
+        if paid:
+            payments.record_payment(
+                session,
+                actor,
+                PaymentIn(
+                    customer_id=customer.id,
+                    payment_date=on,
+                    amount=invoice.total,
+                    deposit_account_id=accounts["1010"],
+                    allocations=[AllocationIn(invoice_id=invoice.id, amount=invoice.total)],
+                ),
+            )
+
+
 def _add_sample_entries(session: Session, actor: Actor) -> None:
-    """Posts a few entries so the demo reports are not empty. Skipped once any entry exists."""
+    """Posts a few entries and invoices so the demo is not empty. Skipped once any entry exists."""
     with tenant_context(actor.tenant_id):
         if session.scalar(select(func.count(JournalEntry.id))):
             return
@@ -71,6 +123,7 @@ def _add_sample_entries(session: Session, actor: Actor) -> None:
                         ],
                     )
                     journals.post_entry(session, actor, journals.create_draft(session, actor, body))
+                _add_sample_sales(session, actor, accounts, today)
         except (HTTPException, KeyError):
             # The demo chart or periods were changed by hand; leave the ledger as it is.
             return

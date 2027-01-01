@@ -31,6 +31,8 @@ from app.ledger.schemas import (
 )
 
 JOURNAL_SEQUENCE = "journal_entry"
+# What `JournalEntry.source_type` can hold, with the words used for it in messages.
+SOURCE_LABELS = {"invoice": "an invoice", "customer_payment": "a customer payment"}
 
 
 def next_number(session: Session, name: str) -> int:
@@ -236,11 +238,13 @@ def reverse_entry(
     description: str | None,
     *,
     closing: bool = False,
+    document: bool = False,
 ) -> JournalEntry:
     """Posts a new entry that cancels `entry`: the same lines with debit and credit swapped.
 
     A year-end closing entry is reversed only by reopening its financial year, which
-    calls this with `closing=True`.
+    calls this with `closing=True`. An entry posted by a document, such as an invoice, is
+    reversed only by voiding that document, which calls this with `document=True`.
     """
     if entry.status is not EntryStatus.POSTED:
         raise HTTPException(status.HTTP_409_CONFLICT, "Only a posted entry can be reversed")
@@ -248,6 +252,12 @@ def reverse_entry(
         raise HTTPException(
             status.HTTP_409_CONFLICT,
             "This is a year-end closing entry. Reopen the financial year to undo it.",
+        )
+    if entry.source_type is not None and not document:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"This entry was posted by {SOURCE_LABELS.get(entry.source_type, 'a document')}. "
+            "Void that document to undo it.",
         )
     if entry.reverses_id is not None:
         raise HTTPException(
@@ -263,6 +273,8 @@ def reverse_entry(
         reference=entry.reference,
         reverses_id=entry.id,
         closes_fiscal_year_id=entry.closes_fiscal_year_id,
+        source_type=entry.source_type,
+        source_id=entry.source_id,
         created_by_id=actor.user_id,
         lines=[
             JournalLine(
@@ -295,6 +307,8 @@ def _summary_fields(entry: JournalEntry, total: Decimal, reversal_id: int | None
         "reverses_id": entry.reverses_id,
         "reversed_by_id": reversal_id,
         "is_closing": entry.closes_fiscal_year_id is not None,
+        "source_type": entry.source_type,
+        "source_id": entry.source_id,
         "created_at": entry.created_at,
         "posted_at": entry.posted_at,
     }

@@ -138,6 +138,9 @@ class JournalEntrySummaryOut(BaseModel):
     reversed_by_id: int | None
     # A year-end closing entry, or the entry that undoes one.
     is_closing: bool
+    # The document that posted this entry ("invoice" or "customer_payment"), if any.
+    source_type: str | None
+    source_id: int | None
     created_at: datetime
     posted_at: datetime | None
 

@@ -74,11 +74,19 @@ export function JournalEntryPage() {
   const data = entry.data
   const money = (value: string) =>
     toUnits(value) === 0n ? '' : formatMoney(value, organisation.base_currency)
+  const source =
+    data.source_type === 'invoice'
+      ? { name: 'an invoice', noun: 'invoice', path: `/sales/invoices/${data.source_id}` }
+      : data.source_type === 'customer_payment'
+        ? { name: 'a customer payment', noun: 'payment', path: `/sales/payments/${data.source_id}` }
+        : null
   const canReverse =
     isAccountant &&
     data.status === 'posted' &&
     // A year-end closing entry is undone by reopening its financial year.
     !data.is_closing &&
+    // An entry posted by an invoice or a payment is undone by voiding that document.
+    source === null &&
     data.reverses_id === null &&
     data.reversed_by_id === null
 
@@ -131,6 +139,15 @@ export function JournalEntryPage() {
             Periods
           </Anchor>{' '}
           page.
+        </Alert>
+      )}
+      {source !== null && (
+        <Alert color="blue" variant="light">
+          This entry was posted by{' '}
+          <Anchor component={Link} to={source.path}>
+            {source.name}
+          </Anchor>
+          . To undo it, void the {source.noun}.
         </Alert>
       )}
       {data.reversed_by_id !== null && (

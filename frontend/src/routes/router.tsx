@@ -12,10 +12,20 @@ import { JournalEntryPage } from '../features/ledger/JournalEntryPage.tsx'
 import { JournalListPage } from '../features/ledger/JournalListPage.tsx'
 import { LedgerLayout } from '../features/ledger/LedgerLayout.tsx'
 import { PeriodsPage } from '../features/ledger/PeriodsPage.tsx'
+import { AgedReceivablesPage } from '../features/reports/AgedReceivablesPage.tsx'
 import { BalanceSheetPage } from '../features/reports/BalanceSheetPage.tsx'
 import { ProfitAndLossPage } from '../features/reports/ProfitAndLossPage.tsx'
 import { ReportsLayout } from '../features/reports/ReportsLayout.tsx'
 import { TrialBalancePage } from '../features/reports/TrialBalancePage.tsx'
+import { CustomersPage } from '../features/sales/CustomersPage.tsx'
+import { InvoiceFormPage } from '../features/sales/InvoiceFormPage.tsx'
+import { InvoiceListPage } from '../features/sales/InvoiceListPage.tsx'
+import { InvoicePage } from '../features/sales/InvoicePage.tsx'
+import { PaymentFormPage } from '../features/sales/PaymentFormPage.tsx'
+import { PaymentListPage } from '../features/sales/PaymentListPage.tsx'
+import { PaymentPage } from '../features/sales/PaymentPage.tsx'
+import { SalesLayout } from '../features/sales/SalesLayout.tsx'
+import { SalesSettingsPage } from '../features/sales/SalesSettingsPage.tsx'
 import { AuditLogPage } from '../features/settings/AuditLogPage.tsx'
 import { MembersPage } from '../features/settings/MembersPage.tsx'
 import { OrganisationPage } from '../features/settings/OrganisationPage.tsx'
@@ -23,7 +33,7 @@ import { RequireAuth, RequireRole, SignedOutOnly } from './guards.tsx'
 import { navigation } from './navigation.ts'
 
 // Pages that exist; the other navigation items still show a placeholder.
-const BUILT = ['/', '/ledger', '/reports']
+const BUILT = ['/', '/ledger', '/sales', '/reports']
 
 export const router = createBrowserRouter([
   {
@@ -75,6 +85,43 @@ export const router = createBrowserRouter([
               { index: true, element: <TrialBalancePage /> },
               { path: 'profit-and-loss', element: <ProfitAndLossPage /> },
               { path: 'balance-sheet', element: <BalanceSheetPage /> },
+              { path: 'aged-receivables', element: <AgedReceivablesPage /> },
+            ],
+          },
+          {
+            path: 'sales',
+            element: <SalesLayout />,
+            children: [
+              { index: true, element: <InvoiceListPage /> },
+              {
+                path: 'invoices/new',
+                element: (
+                  <RequireRole minimum="clerk">
+                    <InvoiceFormPage />
+                  </RequireRole>
+                ),
+              },
+              { path: 'invoices/:invoiceId', element: <InvoicePage /> },
+              {
+                path: 'invoices/:invoiceId/edit',
+                element: (
+                  <RequireRole minimum="clerk">
+                    <InvoiceFormPage />
+                  </RequireRole>
+                ),
+              },
+              { path: 'customers', element: <CustomersPage /> },
+              { path: 'payments', element: <PaymentListPage /> },
+              {
+                path: 'payments/new',
+                element: (
+                  <RequireRole minimum="accountant">
+                    <PaymentFormPage />
+                  </RequireRole>
+                ),
+              },
+              { path: 'payments/:paymentId', element: <PaymentPage /> },
+              { path: 'settings', element: <SalesSettingsPage /> },
             ],
           },
           ...navigation

@@ -4,6 +4,7 @@ from app.auth.router import router as auth_router
 from app.core import health
 from app.core.config import get_settings
 from app.ledger.router import router as ledger_router
+from app.sales.router import router as sales_router
 from app.tenancy import scoping as _tenant_scoping  # noqa: F401
 from app.tenancy.router import router as organisations_router
 
@@ -24,6 +25,7 @@ def create_app() -> FastAPI:
     api.include_router(auth_router)
     api.include_router(organisations_router)
     api.include_router(ledger_router)
+    api.include_router(sales_router)
     application.include_router(api)
     return application
 

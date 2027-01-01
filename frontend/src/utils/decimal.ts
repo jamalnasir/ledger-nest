@@ -28,3 +28,20 @@ export function fromUnits(units: bigint): string {
   const fraction = digits.slice(-SCALE).replace(/0{1,2}$/, '')
   return `${sign}${whole}.${fraction}`
 }
+
+/**
+ * Multiplies two amounts and rounds half up to `places` decimal places: 3 × 19.99 for a
+ * line total, or a line total × a tax percentage with `divideBy` 100.
+ */
+export function multiplyUnits(first: bigint, second: bigint, places: number, divideBy = 1n): bigint {
+  // The product carries eight decimal places; `step` is one unit of the rounded result.
+  const step = 10n ** BigInt(2 * SCALE - places) * divideBy
+  const rounded = (first * second + step / 2n) / step
+  return rounded * 10n ** BigInt(SCALE - places)
+}
+
+/** How many decimal places a currency uses: 2 for USD, 0 for JPY, 3 for KWD. */
+export function currencyPlaces(currency: string): number {
+  const options = new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions()
+  return Math.min(options.maximumFractionDigits ?? 2, SCALE)
+}
