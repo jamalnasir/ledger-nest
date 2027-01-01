@@ -1,4 +1,4 @@
-"""Small helpers shared by the sales services."""
+"""Small helpers for documents that post to the ledger, such as invoices and bills."""
 
 from decimal import ROUND_HALF_UP, Decimal
 

@@ -6,7 +6,7 @@ from typing import Any
 from fastapi.testclient import TestClient
 
 from app.core.db import utcnow
-from app.sales.common import money_places, round_money
+from app.ledger.documents import money_places, round_money
 from tests.helpers import Account, register
 from tests.test_ledger import ENTRIES, _codes, _member, _period_id
 

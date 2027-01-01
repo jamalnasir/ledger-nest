@@ -12,6 +12,16 @@ import { JournalEntryPage } from '../features/ledger/JournalEntryPage.tsx'
 import { JournalListPage } from '../features/ledger/JournalListPage.tsx'
 import { LedgerLayout } from '../features/ledger/LedgerLayout.tsx'
 import { PeriodsPage } from '../features/ledger/PeriodsPage.tsx'
+import { BillFormPage } from '../features/purchases/BillFormPage.tsx'
+import { BillListPage } from '../features/purchases/BillListPage.tsx'
+import { BillPage } from '../features/purchases/BillPage.tsx'
+import { PaymentFormPage as VendorPaymentFormPage } from '../features/purchases/PaymentFormPage.tsx'
+import { PaymentListPage as VendorPaymentListPage } from '../features/purchases/PaymentListPage.tsx'
+import { PaymentPage as VendorPaymentPage } from '../features/purchases/PaymentPage.tsx'
+import { PurchasesLayout } from '../features/purchases/PurchasesLayout.tsx'
+import { PurchasesSettingsPage } from '../features/purchases/PurchasesSettingsPage.tsx'
+import { VendorsPage } from '../features/purchases/VendorsPage.tsx'
+import { AgedPayablesPage } from '../features/reports/AgedPayablesPage.tsx'
 import { AgedReceivablesPage } from '../features/reports/AgedReceivablesPage.tsx'
 import { BalanceSheetPage } from '../features/reports/BalanceSheetPage.tsx'
 import { ProfitAndLossPage } from '../features/reports/ProfitAndLossPage.tsx'
@@ -33,7 +43,7 @@ import { RequireAuth, RequireRole, SignedOutOnly } from './guards.tsx'
 import { navigation } from './navigation.ts'
 
 // Pages that exist; the other navigation items still show a placeholder.
-const BUILT = ['/', '/ledger', '/sales', '/reports']
+const BUILT = ['/', '/ledger', '/sales', '/purchases', '/reports']
 
 export const router = createBrowserRouter([
   {
@@ -86,6 +96,43 @@ export const router = createBrowserRouter([
               { path: 'profit-and-loss', element: <ProfitAndLossPage /> },
               { path: 'balance-sheet', element: <BalanceSheetPage /> },
               { path: 'aged-receivables', element: <AgedReceivablesPage /> },
+              { path: 'aged-payables', element: <AgedPayablesPage /> },
+            ],
+          },
+          {
+            path: 'purchases',
+            element: <PurchasesLayout />,
+            children: [
+              { index: true, element: <BillListPage /> },
+              {
+                path: 'bills/new',
+                element: (
+                  <RequireRole minimum="clerk">
+                    <BillFormPage />
+                  </RequireRole>
+                ),
+              },
+              { path: 'bills/:billId', element: <BillPage /> },
+              {
+                path: 'bills/:billId/edit',
+                element: (
+                  <RequireRole minimum="clerk">
+                    <BillFormPage />
+                  </RequireRole>
+                ),
+              },
+              { path: 'vendors', element: <VendorsPage /> },
+              { path: 'payments', element: <VendorPaymentListPage /> },
+              {
+                path: 'payments/new',
+                element: (
+                  <RequireRole minimum="accountant">
+                    <VendorPaymentFormPage />
+                  </RequireRole>
+                ),
+              },
+              { path: 'payments/:paymentId', element: <VendorPaymentPage /> },
+              { path: 'settings', element: <PurchasesSettingsPage /> },
             ],
           },
           {

@@ -11,7 +11,7 @@ import { formatDate } from '../../utils/dates.ts'
 import { formatMoney } from '../../utils/money.ts'
 import { useOrganisation } from '../auth/auth-context.ts'
 import { invoiceLabel, paymentLabel, useRefreshSales, useSalesKey } from './sales-api.ts'
-import { VoidDialog } from './VoidDialog.tsx'
+import { VoidDialog } from '../../components/VoidDialog.tsx'
 
 export function PaymentPage() {
   const { paymentId } = useParams()

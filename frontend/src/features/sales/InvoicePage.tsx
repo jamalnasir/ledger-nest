@@ -31,7 +31,7 @@ import {
   useRefreshSales,
   useSalesKey,
 } from './sales-api.ts'
-import { VoidDialog } from './VoidDialog.tsx'
+import { VoidDialog } from '../../components/VoidDialog.tsx'
 
 export function InvoicePage() {
   const { invoiceId } = useParams()

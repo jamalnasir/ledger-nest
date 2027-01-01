@@ -26,6 +26,14 @@ import { formatMoney } from '../../utils/money.ts'
 import { useOrganisation } from '../auth/auth-context.ts'
 import { entryLabel, useLedgerKey } from './ledger-api.ts'
 
+/** The documents that post journal entries, and where each one is shown. */
+const SOURCES = {
+  invoice: { name: 'an invoice', noun: 'invoice', path: '/sales/invoices' },
+  customer_payment: { name: 'a customer payment', noun: 'payment', path: '/sales/payments' },
+  bill: { name: 'a bill', noun: 'bill', path: '/purchases/bills' },
+  vendor_payment: { name: 'a vendor payment', noun: 'payment', path: '/purchases/payments' },
+}
+
 export function JournalEntryPage() {
   const { entryId } = useParams()
   const organisation = useOrganisation()
@@ -75,11 +83,9 @@ export function JournalEntryPage() {
   const money = (value: string) =>
     toUnits(value) === 0n ? '' : formatMoney(value, organisation.base_currency)
   const source =
-    data.source_type === 'invoice'
-      ? { name: 'an invoice', noun: 'invoice', path: `/sales/invoices/${data.source_id}` }
-      : data.source_type === 'customer_payment'
-        ? { name: 'a customer payment', noun: 'payment', path: `/sales/payments/${data.source_id}` }
-        : null
+    data.source_type === null
+      ? null
+      : { ...SOURCES[data.source_type], path: `${SOURCES[data.source_type].path}/${data.source_id}` }
   const canReverse =
     isAccountant &&
     data.status === 'posted' &&

@@ -1,0 +1,119 @@
+import { Anchor, Badge, Button, Group, Loader, Stack, Table, Text, Title } from '@mantine/core'
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
+import { Link, useParams } from 'react-router'
+
+import { apiFetch } from '../../api/client.ts'
+import type { Payment } from '../../api/purchases-types.ts'
+import { roleAtLeast } from '../../api/types.ts'
+import { FormError } from '../../components/FormError.tsx'
+import { formatDate } from '../../utils/dates.ts'
+import { formatMoney } from '../../utils/money.ts'
+import { useOrganisation } from '../auth/auth-context.ts'
+import { billLabel, paymentLabel, useRefreshPurchases, usePurchasesKey } from './purchases-api.ts'
+import { VoidDialog } from '../../components/VoidDialog.tsx'
+
+export function PaymentPage() {
+  const { paymentId } = useParams()
+  const organisation = useOrganisation()
+  const key = usePurchasesKey()
+  const refresh = useRefreshPurchases()
+  const path = `/purchases/payments/${paymentId}`
+  const [voiding, setVoiding] = useState(false)
+
+  const payment = useQuery({
+    queryKey: key('payment', paymentId),
+    queryFn: () => apiFetch<Payment>(path),
+  })
+  const voidPayment = useMutation({
+    mutationFn: (entryDate: string) =>
+      apiFetch<Payment>(`${path}/void`, { method: 'POST', body: { entry_date: entryDate } }),
+    onSuccess: async () => {
+      setVoiding(false)
+      await refresh()
+    },
+  })
+
+  if (payment.isPending) return <Loader aria-label="Loading payment" />
+  if (payment.error) return <FormError error={payment.error} />
+  const data = payment.data
+  const money = (value: string) => formatMoney(value, organisation.base_currency)
+  const label = paymentLabel(data)
+
+  return (
+    <Stack>
+      <Group justify="space-between" align="flex-start">
+        <div>
+          <Group gap="sm">
+            <Title order={3}>Payment {label}</Title>
+            <Badge color={data.status === 'posted' ? 'green' : 'red'} variant="light">
+              {data.status === 'posted' ? 'paid' : 'void'}
+            </Badge>
+          </Group>
+          <Text>
+            {money(data.amount)} to{' '}
+            <Anchor component={Link} to={`/purchases?vendor=${data.vendor_id}`}>
+              {data.vendor_name}
+            </Anchor>{' '}
+            on {formatDate(data.payment_date)}, from {data.payment_account_name}
+          </Text>
+          {data.reference && <Text c="dimmed">Reference: {data.reference}</Text>}
+          {data.journal_entry_id !== null && (
+            <Text c="dimmed">
+              Recorded in the ledger as{' '}
+              <Anchor component={Link} to={`/ledger/entries/${data.journal_entry_id}`}>
+                a journal entry
+              </Anchor>
+              {data.status === 'void' && ', which has been reversed'}.
+            </Text>
+          )}
+        </div>
+        {data.status === 'posted' && roleAtLeast(organisation.role, 'accountant') && (
+          <Button variant="default" onClick={() => setVoiding(true)}>
+            Void
+          </Button>
+        )}
+      </Group>
+
+      <Table verticalSpacing="sm" maw={480}>
+        <Table.Thead>
+          <Table.Tr>
+            <Table.Th>Bill</Table.Th>
+            <Table.Th ta="right">{data.status === 'posted' ? 'Paid' : 'Was paid'}</Table.Th>
+          </Table.Tr>
+        </Table.Thead>
+        <Table.Tbody>
+          {data.allocations.map((allocation) => (
+            <Table.Tr key={allocation.bill_id}>
+              <Table.Td>
+                <Anchor component={Link} to={`/purchases/bills/${allocation.bill_id}`}>
+                  {billLabel({ number: allocation.bill_number })}
+                </Anchor>
+              </Table.Td>
+              <Table.Td ta="right">{money(allocation.amount)}</Table.Td>
+            </Table.Tr>
+          ))}
+        </Table.Tbody>
+      </Table>
+
+      {data.notes && (
+        <div>
+          <Text fw={600}>Notes</Text>
+          <Text style={{ whiteSpace: 'pre-wrap' }}>{data.notes}</Text>
+        </div>
+      )}
+
+      <VoidDialog
+        opened={voiding}
+        onClose={() => setVoiding(false)}
+        title={`Void payment ${label}`}
+        pending={voidPayment.isPending}
+        error={voidPayment.error}
+        onConfirm={(entryDate) => voidPayment.mutate(entryDate)}
+      >
+        The payment stays on record as void, its journal entry is reversed, and the bills it
+        paid are owed again. This cannot be undone.
+      </VoidDialog>
+    </Stack>
+  )
+}

@@ -1,8 +1,8 @@
 import { Button, Group, Modal, Stack, Text, TextInput } from '@mantine/core'
 import { useState } from 'react'
 
-import { FormError } from '../../components/FormError.tsx'
-import { todayIso } from '../../utils/dates.ts'
+import { FormError } from './FormError.tsx'
+import { todayIso } from '../utils/dates.ts'
 
 interface Props {
   opened: boolean

@@ -32,7 +32,12 @@ from app.ledger.schemas import (
 
 JOURNAL_SEQUENCE = "journal_entry"
 # What `JournalEntry.source_type` can hold, with the words used for it in messages.
-SOURCE_LABELS = {"invoice": "an invoice", "customer_payment": "a customer payment"}
+SOURCE_LABELS = {
+    "invoice": "an invoice",
+    "customer_payment": "a customer payment",
+    "bill": "a bill",
+    "vendor_payment": "a vendor payment",
+}
 
 
 def next_number(session: Session, name: str) -> int:

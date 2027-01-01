@@ -24,6 +24,11 @@ from app.ledger.common import Actor
 from app.ledger.models import Account, JournalEntry
 from app.ledger.schemas import JournalEntryIn, JournalLineIn
 from app.ledger.setup import set_up_ledger
+from app.purchases import bills, vendors
+from app.purchases import payments as vendor_payments
+from app.purchases.schemas import AllocationIn as BillAllocationIn
+from app.purchases.schemas import BillIn, BillLineIn, VendorIn
+from app.purchases.schemas import PaymentIn as VendorPaymentIn
 from app.sales import customers, invoices, payments, settings
 from app.sales.schemas import (
     AllocationIn,
@@ -53,7 +58,6 @@ DEMO_EMAILS = [email for _, email, _ in DEMO_ACCOUNTS]
 DEMO_ENTRIES: list[tuple[int, str, str, str, str]] = [
     (2, "Owner's investment", "1010", "3000", "50000"),
     (5, "Office equipment", "1500", "1010", "8400"),
-    (10, "Office rent for January", "6100", "1010", "2500"),
     (28, "Salaries for January", "6000", "1010", "6200"),
 ]
 # Sample invoices: (day of January, customer, what was sold, amount, paid in full?).
@@ -103,8 +107,52 @@ def _add_sample_sales(
             )
 
 
+# Sample bills: (day of January, vendor, what was bought, expense account, amount, paid?).
+DEMO_BILLS: list[tuple[int, str, str, str, str, bool]] = [
+    (10, "City Properties", "Office rent for January", "6100", "2500", True),
+    (22, "Paper & Co", "Office supplies", "6300", "320", False),
+]
+
+
+def _add_sample_purchases(
+    session: Session, actor: Actor, accounts: dict[str, int], today: date
+) -> None:
+    """Two vendors with a bill each, one of them paid."""
+    for day, name, bought, account_code, amount, paid in DEMO_BILLS:
+        vendor = vendors.create_vendor(session, actor, VendorIn(name=name))
+        on = min(date(today.year, 1, day), today)
+        bill = bills.create_draft(
+            session,
+            actor,
+            BillIn(
+                vendor_id=vendor.id,
+                bill_date=on,
+                lines=[
+                    BillLineIn(
+                        description=bought,
+                        unit_price=Decimal(amount),
+                        account_id=accounts[account_code],
+                    )
+                ],
+            ),
+        )
+        bills.post_bill(session, actor, bill)
+        if paid:
+            vendor_payments.record_payment(
+                session,
+                actor,
+                VendorPaymentIn(
+                    vendor_id=vendor.id,
+                    payment_date=on,
+                    amount=bill.total,
+                    payment_account_id=accounts["1010"],
+                    allocations=[BillAllocationIn(bill_id=bill.id, amount=bill.total)],
+                ),
+            )
+
+
 def _add_sample_entries(session: Session, actor: Actor) -> None:
-    """Posts a few entries and invoices so the demo is not empty. Skipped once any entry exists."""
+    """Posts sample entries, invoices and bills. Skipped once any entry exists."""
     with tenant_context(actor.tenant_id):
         if session.scalar(select(func.count(JournalEntry.id))):
             return
@@ -124,6 +172,7 @@ def _add_sample_entries(session: Session, actor: Actor) -> None:
                     )
                     journals.post_entry(session, actor, journals.create_draft(session, actor, body))
                 _add_sample_sales(session, actor, accounts, today)
+                _add_sample_purchases(session, actor, accounts, today)
         except (HTTPException, KeyError):
             # The demo chart or periods were changed by hand; leave the ledger as it is.
             return

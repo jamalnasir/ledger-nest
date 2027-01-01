@@ -11,8 +11,8 @@ from sqlalchemy.orm import Session
 from app.core.db import utcnow_seconds
 from app.ledger import journals
 from app.ledger.common import Actor, audit
+from app.ledger.documents import document_label, round_money, tenant_money_places
 from app.ledger.models import Account, AccountType, JournalEntry, JournalLine
-from app.sales.common import document_label, round_money, tenant_money_places
 from app.sales.customers import get_customer
 from app.sales.models import (
     Customer,

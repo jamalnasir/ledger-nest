@@ -8,6 +8,7 @@ from app.core.config import get_settings
 from app.demo import DEMO_ACCOUNTS, DEMO_PASSWORD, sync_demo_data
 from app.ledger.defaults import DEFAULT_ACCOUNTS
 from app.ledger.models import Account, JournalEntry
+from app.purchases.models import Bill, VendorPayment
 from app.sales.models import CustomerPayment, Invoice
 from app.tenancy.context import tenant_context
 from app.tenancy.models import Membership, Tenant
@@ -44,11 +45,15 @@ def test_demo_mode_seeds_one_account_per_role(client: TestClient, engine: Engine
         with tenant_context(tenant_id):
             assert session.scalar(select(func.count(Account.id))) == len(DEFAULT_ACCOUNTS)
             posted = session.scalars(select(JournalEntry.number).order_by(JournalEntry.number))
-            assert list(posted) == [1, 2, 3, 4, 5, 6, 7]
+            assert list(posted) == [1, 2, 3, 4, 5, 6, 7, 8, 9]
             # Two sample invoices, the first of them paid.
             invoices = session.execute(select(Invoice.number, Invoice.total).order_by(Invoice.id))
             assert [(number, int(total)) for number, total in invoices] == [(1, 7500), (2, 5250)]
             assert session.scalars(select(CustomerPayment.amount)).one() == 7500
+            # Two sample bills, the first of them paid.
+            bills = session.execute(select(Bill.number, Bill.total).order_by(Bill.id))
+            assert [(number, int(total)) for number, total in bills] == [(1, 2500), (2, 320)]
+            assert session.scalars(select(VendorPayment.amount)).one() == 2500
 
     listed = client.get("/api/auth/demo-accounts").json()
     assert [a["role"] for a in listed] == ["owner", "admin", "accountant", "clerk", "viewer"]

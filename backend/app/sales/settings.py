@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.ledger.accounts import has_children
 from app.ledger.common import Actor, audit
 from app.ledger.models import Account, AccountType
+from app.purchases.models import BillLine
 from app.sales.models import InvoiceLine, SalesSettings, TaxRate
 from app.sales.schemas import TaxRateIn, TaxRateOut
 
@@ -152,11 +153,12 @@ def update_tax_rate(session: Session, actor: Actor, rate: TaxRate, body: TaxRate
 
 
 def delete_tax_rate(session: Session, actor: Actor, rate: TaxRate) -> None:
-    used = session.scalar(select(InvoiceLine.id).where(InvoiceLine.tax_rate_id == rate.id).limit(1))
-    if used is not None:
+    on_invoice = select(InvoiceLine.id).where(InvoiceLine.tax_rate_id == rate.id).limit(1)
+    on_bill = select(BillLine.id).where(BillLine.tax_rate_id == rate.id).limit(1)
+    if session.scalar(on_invoice) is not None or session.scalar(on_bill) is not None:
         raise HTTPException(
             status.HTTP_409_CONFLICT,
-            "This tax rate is used on invoices. Make it inactive instead of deleting it.",
+            "This tax rate is used on invoices or bills. Make it inactive instead of deleting it.",
         )
     audit(session, actor, "tax_rate.deleted", "tax_rate", rate.id, {"name": rate.name})
     session.delete(rate)
