@@ -14,7 +14,7 @@ from app.core.rate_limit import (
 )
 from tests.helpers import PASSWORD, register
 
-LOGIN = "/api/auth/login"
+LOGIN = "/api/v1/auth/login"
 
 
 def _login(client: TestClient, email: str, password: str = "wrong password") -> int:
@@ -84,7 +84,7 @@ def test_sign_up_is_limited_per_address(
     register(client, "one@example.com")
     register(client, "two@example.com")
     third = client.post(
-        "/api/auth/register",
+        "/api/v1/auth/register",
         json={
             "email": "three@example.com",
             "password": PASSWORD,

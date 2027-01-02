@@ -10,7 +10,7 @@ from tests.test_ledger import _codes, _member
 from tests.test_purchases import BILLS, VENDORS, _balances, _tax_rate, _vendor
 
 YEAR = utcnow().year
-ORDERS = "/api/purchases/orders"
+ORDERS = "/api/v1/purchases/orders"
 
 
 def _body(client: TestClient, account: Account, vendor_id: int, **extra: Any) -> dict[str, Any]:

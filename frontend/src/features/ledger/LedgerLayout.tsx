@@ -5,6 +5,8 @@ const TABS = [
   { value: '/ledger', label: 'Journal entries' },
   { value: '/ledger/accounts', label: 'Chart of accounts' },
   { value: '/ledger/periods', label: 'Periods' },
+  { value: '/ledger/dimensions', label: 'Branches and departments' },
+  { value: '/ledger/opening-balances', label: 'Opening balances' },
 ]
 
 export function LedgerLayout() {
@@ -17,7 +19,7 @@ export function LedgerLayout() {
     <Stack>
       <div>
         <Title order={2}>General ledger</Title>
-        <Text c="dimmed">Journal entries, the chart of accounts and accounting periods.</Text>
+        <Text c="dimmed">Journal entries, the chart of accounts, periods, branches and departments.</Text>
       </div>
       <Tabs value={active} onChange={(value) => value && void navigate(value)}>
         <Tabs.List>

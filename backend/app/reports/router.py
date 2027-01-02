@@ -1,13 +1,21 @@
 from datetime import date
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.core.db import utcnow
 from app.reports import cash_flow, dashboard
 from app.reports.schemas import CashFlowOut, DashboardOut
-from app.tenancy.deps import TenantAccessDep
+from app.tenancy.deps import TenantAccess, require_level
+from app.tenancy.models import Level
 
 router = APIRouter(prefix="/reports", tags=["reports"])
+
+# What a member needs in this module: to read, to prepare records, to post, to administer.
+TenantAccessDep = Annotated[TenantAccess, Depends(require_level("reports", Level.VIEW))]
+ClerkAccess = Annotated[TenantAccess, Depends(require_level("reports", Level.DRAFT))]
+AccountantAccess = Annotated[TenantAccess, Depends(require_level("reports", Level.POST))]
+AdminAccess = Annotated[TenantAccess, Depends(require_level("reports", Level.ADMIN))]
 
 
 def period(date_from: date | None, date_to: date | None) -> tuple[date, date]:

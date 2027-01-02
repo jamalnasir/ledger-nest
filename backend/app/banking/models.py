@@ -22,7 +22,7 @@ from app.core.db import (
     UtcDateTime,
     utcnow_seconds,
 )
-from app.tenancy.scoping import TenantScoped, tenant_table_args
+from app.tenancy.scoping import CompanyScoped, company_table_args
 
 
 def _bank_account_key() -> ForeignKeyConstraint:
@@ -33,12 +33,12 @@ def _bank_account_key() -> ForeignKeyConstraint:
     )
 
 
-class BankAccount(IdMixin, TenantScoped, TimestampMixin, Base):
+class BankAccount(IdMixin, CompanyScoped, TimestampMixin, Base):
     """A bank or cash account: one asset account of the ledger, with the bank's details."""
 
     __tablename__ = "bank_accounts"
-    __table_args__ = tenant_table_args(
-        UniqueConstraint("tenant_id", "name"),
+    __table_args__ = company_table_args(
+        UniqueConstraint("tenant_id", "company_id", "name"),
         # One bank account per ledger account, so a statement explains exactly one balance.
         UniqueConstraint("tenant_id", "account_id"),
         ForeignKeyConstraint(
@@ -54,7 +54,7 @@ class BankAccount(IdMixin, TenantScoped, TimestampMixin, Base):
     is_active: Mapped[bool] = mapped_column(default=True)
 
 
-class StatementLine(IdMixin, TenantScoped, Base):
+class StatementLine(IdMixin, CompanyScoped, Base):
     """One line of a bank statement. The amount is positive for money in, negative for out.
 
     A line is matched to at most one journal line on the bank account's ledger account,
@@ -62,7 +62,7 @@ class StatementLine(IdMixin, TenantScoped, Base):
     """
 
     __tablename__ = "bank_statement_lines"
-    __table_args__ = tenant_table_args(
+    __table_args__ = company_table_args(
         # The same line imported twice is stored once.
         UniqueConstraint("tenant_id", "bank_account_id", "fingerprint"),
         UniqueConstraint("tenant_id", "journal_line_id"),
@@ -92,15 +92,16 @@ class StatementLine(IdMixin, TenantScoped, Base):
     created_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow_seconds)
 
 
-class Reconciliation(IdMixin, TenantScoped, Base):
+class Reconciliation(IdMixin, CompanyScoped, Base):
     """A finished reconciliation: on `statement_date` the statement and the books agreed.
 
     Statement lines dated on or before the latest reconciliation are locked.
     """
 
     __tablename__ = "bank_reconciliations"
-    __table_args__ = tenant_table_args(
-        UniqueConstraint("tenant_id", "bank_account_id", "statement_date"), _bank_account_key()
+    __table_args__ = company_table_args(
+        UniqueConstraint("tenant_id", "bank_account_id", "statement_date"),
+        _bank_account_key(),
     )
 
     bank_account_id: Mapped[int] = mapped_column(BigId)

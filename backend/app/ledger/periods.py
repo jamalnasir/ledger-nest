@@ -148,7 +148,7 @@ def change_period_status(session: Session, actor: Actor, period_id: int, action:
     if period is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Period not found")
     allowed_from, target = _TRANSITIONS[action]
-    year = session.get(FiscalYear, period.fiscal_year_id)
+    year = session.scalar(select(FiscalYear).where(FiscalYear.id == period.fiscal_year_id))
     if action == "reopen" and year is not None and year.closed_at is not None:
         raise HTTPException(
             status.HTTP_409_CONFLICT,

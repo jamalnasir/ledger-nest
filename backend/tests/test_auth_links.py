@@ -13,9 +13,9 @@ from app.core.db import utcnow
 from app.tenancy.models import Invitation
 from tests.helpers import PASSWORD, Account, register
 
-RESET = "/api/auth/password-reset"
-VERIFY = "/api/auth/verify-email"
-INVITATIONS = "/api/organisations/current/invitations"
+RESET = "/api/v1/auth/password-reset"
+VERIFY = "/api/v1/auth/verify-email"
+INVITATIONS = "/api/v1/organisations/current/invitations"
 NEW_PASSWORD = "a brand new passphrase"
 
 
@@ -30,11 +30,13 @@ def _last_email(to: str) -> mail.Email:
 
 
 def _login(client: TestClient, email: str, password: str) -> int:
-    return client.post("/api/auth/login", json={"email": email, "password": password}).status_code
+    return client.post(
+        "/api/v1/auth/login", json={"email": email, "password": password}
+    ).status_code
 
 
 def _me(client: TestClient, account: Account) -> dict[str, object]:
-    return client.get("/api/auth/me", headers=account.bearer).json()  # type: ignore[no-any-return]
+    return client.get("/api/v1/auth/me", headers=account.bearer).json()  # type: ignore[no-any-return]
 
 
 def test_password_reset(client: TestClient) -> None:
@@ -70,9 +72,9 @@ def test_a_password_reset_signs_out_other_sessions(client: TestClient) -> None:
     register(client, "ada@example.com")  # the client now holds Ada's refresh cookie
     client.post(f"{RESET}/request", json={"email": "ada@example.com"})
     token = _token(_last_email("ada@example.com"))
-    assert client.post("/api/auth/refresh").status_code == 200
+    assert client.post("/api/v1/auth/refresh").status_code == 200
     client.post(f"{RESET}/confirm", json={"token": token, "password": NEW_PASSWORD})
-    assert client.post("/api/auth/refresh").status_code == 401
+    assert client.post("/api/v1/auth/refresh").status_code == 401
 
 
 def test_reset_links_expire_and_replace_each_other(client: TestClient, session: Session) -> None:
@@ -144,7 +146,7 @@ def test_inviting_someone_without_an_account(client: TestClient) -> None:
     pending = client.get(INVITATIONS, headers=ada.headers).json()
     assert [(i["email"], i["role"]) for i in pending] == [("new.person@example.com", "accountant")]
 
-    info = client.get(f"/api/organisations/invitations/{token}").json()
+    info = client.get(f"/api/v1/organisations/invitations/{token}").json()
     assert info == {
         "organisation_name": "Acme Ltd",
         "email": "new.person@example.com",
@@ -153,12 +155,12 @@ def test_inviting_someone_without_an_account(client: TestClient) -> None:
     }
     # The invitation is for one address only.
     other = {"email": "else@example.com", "password": PASSWORD, "full_name": "Someone Else"}
-    refused = client.post("/api/auth/register", json={**other, "invitation_token": token})
+    refused = client.post("/api/v1/auth/register", json={**other, "invitation_token": token})
     assert refused.status_code == 403
     assert _login(client, "else@example.com", PASSWORD) == 401  # nothing was created
 
     joined = client.post(
-        "/api/auth/register",
+        "/api/v1/auth/register",
         json={
             "email": "new.person@example.com",
             "password": PASSWORD,
@@ -168,20 +170,20 @@ def test_inviting_someone_without_an_account(client: TestClient) -> None:
     )
     assert joined.status_code == 201, joined.text
     bearer = {"Authorization": f"Bearer {joined.json()['access_token']}"}
-    me = client.get("/api/auth/me", headers=bearer).json()
+    me = client.get("/api/v1/auth/me", headers=bearer).json()
     # They join the organisation they were invited to, with no organisation of their own,
     # and the address counts as confirmed: the link was sent to it.
     assert [(o["name"], o["role"]) for o in me["organisations"]] == [("Acme Ltd", "accountant")]
     assert me["user"]["email_verified"] is True
 
     assert client.get(INVITATIONS, headers=ada.headers).json() == []
-    assert client.get(f"/api/organisations/invitations/{token}").status_code == 404
+    assert client.get(f"/api/v1/organisations/invitations/{token}").status_code == 404
     already = client.post(
         INVITATIONS, json={"email": "new.person@example.com", "role": "viewer"}, headers=ada.headers
     )
     assert already.status_code == 409
     # Signing up without an invitation still needs an organisation name.
-    assert client.post("/api/auth/register", json=other).status_code == 422
+    assert client.post("/api/v1/auth/register", json=other).status_code == 422
 
 
 def test_inviting_someone_with_an_account(client: TestClient) -> None:
@@ -190,8 +192,8 @@ def test_inviting_someone_with_an_account(client: TestClient) -> None:
     eve = register(client, "eve@example.com", "Eve Inc")
     token = _token(_last_email_for_invitation(client, ada, "bob@example.com"))
 
-    assert client.get(f"/api/organisations/invitations/{token}").json()["account_exists"] is True
-    accept = "/api/organisations/invitations/accept"
+    assert client.get(f"/api/v1/organisations/invitations/{token}").json()["account_exists"] is True
+    accept = "/api/v1/organisations/invitations/accept"
     assert client.post(accept, json={"token": token}).status_code == 401
     assert client.post(accept, json={"token": token}, headers=eve.bearer).status_code == 403
     accepted = client.post(accept, json={"token": token}, headers=bob.bearer)
@@ -214,25 +216,25 @@ def test_invitation_rules(client: TestClient, session: Session) -> None:
     second = _token(_last_email("new@example.com"))
 
     # A new invitation to the same address replaces the earlier one.
-    assert client.get(f"/api/organisations/invitations/{first}").status_code == 404
-    assert client.get(f"/api/organisations/invitations/{second}").json()["role"] == "viewer"
+    assert client.get(f"/api/v1/organisations/invitations/{first}").status_code == 404
+    assert client.get(f"/api/v1/organisations/invitations/{second}").json()["role"] == "viewer"
     assert len(client.get(INVITATIONS, headers=ada.headers).json()) == 1
 
     revoked = client.delete(f"{INVITATIONS}/{second_invitation['id']}", headers=ada.headers)
     assert revoked.status_code == 204
-    assert client.get(f"/api/organisations/invitations/{second}").status_code == 404
+    assert client.get(f"/api/v1/organisations/invitations/{second}").status_code == 404
     assert client.get(INVITATIONS, headers=ada.headers).json() == []
 
     third = _token(_last_email_for_invitation(client, ada, "new@example.com"))
     session.execute(update(Invitation).values(expires_at=utcnow() - timedelta(minutes=1)))
     session.commit()
-    assert client.get(f"/api/organisations/invitations/{third}").status_code == 404
+    assert client.get(f"/api/v1/organisations/invitations/{third}").status_code == 404
 
     # Only admins invite, only an owner invites an owner, and other organisations' admins
     # cannot touch these invitations.
     admin = register(client, "adam@example.com", "Adam own co")
     member = {"email": "adam@example.com", "role": "admin"}
-    client.post("/api/organisations/current/members", json=member, headers=ada.headers)
+    client.post("/api/v1/organisations/current/members", json=member, headers=ada.headers)
     as_admin = Account(admin.email, admin.token, ada.organisation_id)
     owner_invite = {"email": "x@example.com", "role": "owner"}
     assert client.post(INVITATIONS, json=owner_invite, headers=as_admin.headers).status_code == 403
@@ -240,7 +242,7 @@ def test_invitation_rules(client: TestClient, session: Session) -> None:
     assert client.delete(f"{INVITATIONS}/{kept['id']}", headers=admin.headers).status_code == 404
     clerk_invite = {"email": "z@example.com", "role": "clerk"}
     client.post(
-        "/api/organisations/current/members",
+        "/api/v1/organisations/current/members",
         json={"email": "adam@example.com", "role": "clerk"},
         headers=ada.headers,
     )

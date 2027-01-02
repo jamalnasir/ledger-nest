@@ -9,8 +9,8 @@ from tests.helpers import Account, register
 from tests.test_ledger import ENTRIES, _codes, _member, _post
 
 YEAR = utcnow().year
-BANK = "/api/banking/accounts"
-LINES = "/api/banking/statement-lines"
+BANK = "/api/v1/banking/accounts"
+LINES = "/api/v1/banking/statement-lines"
 
 CSV = f"""Date,Description,Amount,Reference
 {YEAR}-01-05,Opening deposit,1000.00,DEP1

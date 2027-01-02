@@ -129,8 +129,13 @@ def net_by_account(
     date_from: date | None = None,
     date_to: date,
     include_closing: bool,
+    branch_id: int | None = None,
+    department_id: int | None = None,
 ) -> dict[int, Decimal]:
-    """Debits less credits of each account, from posted entries in the date range."""
+    """Debits less credits of each account, from posted entries in the date range.
+
+    With a branch or department, only the lines tagged with it count.
+    """
     statement = (
         select(JournalLine.account_id, func.sum(JournalLine.debit), func.sum(JournalLine.credit))
         .join(JournalEntry, JournalEntry.id == JournalLine.entry_id)
@@ -141,6 +146,10 @@ def net_by_account(
         statement = statement.where(JournalEntry.entry_date >= date_from)
     if not include_closing:
         statement = statement.where(JournalEntry.closes_fiscal_year_id.is_(None))
+    if branch_id is not None:
+        statement = statement.where(JournalLine.branch_id == branch_id)
+    if department_id is not None:
+        statement = statement.where(JournalLine.department_id == department_id)
     return {account_id: debit - credit for account_id, debit, credit in session.execute(statement)}
 
 
@@ -162,14 +171,28 @@ def _lines(
     return lines, sum((line.amount for line in lines), ZERO)
 
 
-def profit_and_loss(session: Session, date_from: date, date_to: date) -> ProfitAndLossOut:
+def profit_and_loss(
+    session: Session,
+    date_from: date,
+    date_to: date,
+    *,
+    branch_id: int | None = None,
+    department_id: int | None = None,
+) -> ProfitAndLossOut:
     """Income and expenses between two dates, and the profit or loss they leave.
 
     Year-end closing entries are left out: they empty these accounts into retained
     earnings, and would make every closed year show a profit of zero.
     """
     accounts = list(session.scalars(select(Account).order_by(Account.code)))
-    net = net_by_account(session, date_from=date_from, date_to=date_to, include_closing=False)
+    net = net_by_account(
+        session,
+        date_from=date_from,
+        date_to=date_to,
+        include_closing=False,
+        branch_id=branch_id,
+        department_id=department_id,
+    )
     income, total_income = _lines(accounts, net, AccountType.INCOME)
     expenses, total_expenses = _lines(accounts, net, AccountType.EXPENSE)
     return ProfitAndLossOut(

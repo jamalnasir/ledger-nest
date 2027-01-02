@@ -2,7 +2,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Annotated
 
-from fastapi import APIRouter, Header, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 from sqlalchemy.exc import IntegrityError
 
 from app.audit.service import RequestInfo, RequestInfoDep
@@ -35,17 +35,29 @@ from app.sales.schemas import (
     UnapplyIn,
     VoidIn,
 )
-from app.tenancy.deps import AccountantAccess, ClerkAccess, TenantAccess, TenantAccessDep
-from app.tenancy.models import Role
+from app.tenancy.deps import TenantAccess, require_level
+from app.tenancy.models import Level
 
 router = APIRouter(prefix="/sales", tags=["sales"])
+
+# What a member needs in this module: to read, to prepare records, to post, to administer.
+TenantAccessDep = Annotated[TenantAccess, Depends(require_level("sales", Level.VIEW))]
+ClerkAccess = Annotated[TenantAccess, Depends(require_level("sales", Level.DRAFT))]
+AccountantAccess = Annotated[TenantAccess, Depends(require_level("sales", Level.POST))]
+AdminAccess = Annotated[TenantAccess, Depends(require_level("sales", Level.ADMIN))]
 
 Limit = Annotated[int, Query(ge=1, le=200)]
 Offset = Annotated[int, Query(ge=0)]
 
 
 def _actor(access: TenantAccess, info: RequestInfo) -> Actor:
-    return Actor(tenant_id=access.tenant.id, user_id=access.user.id, info=info)
+    return Actor(
+        tenant_id=access.tenant.id,
+        company_id=access.company.id,
+        user_id=access.user.id,
+        info=info,
+        post_limit=access.post_limit,
+    )
 
 
 # --- Customers -----------------------------------------------------------------------
@@ -162,10 +174,8 @@ def update_settings(
 
 
 def _require_accountant(access: TenantAccess) -> None:
-    if not access.role.at_least(Role.ACCOUNTANT):
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN, "Posting needs the accountant role or higher"
-        )
+    if access.level("sales") < Level.POST:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Your role does not let you post")
 
 
 @router.get("/invoices", response_model=InvoicePageOut)

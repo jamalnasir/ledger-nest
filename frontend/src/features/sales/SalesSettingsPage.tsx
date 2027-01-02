@@ -22,7 +22,7 @@ import { z } from 'zod'
 import { apiFetch } from '../../api/client.ts'
 import type { LedgerAccount } from '../../api/ledger-types.ts'
 import type { SalesSettings, TaxRate } from '../../api/sales-types.ts'
-import { roleAtLeast } from '../../api/types.ts'
+import { can } from '../../api/types.ts'
 import { FormError } from '../../components/FormError.tsx'
 import { isAmount } from '../../utils/decimal.ts'
 import { useOrganisation } from '../auth/auth-context.ts'
@@ -42,7 +42,7 @@ type FormValues = z.infer<typeof schema>
 
 export function SalesSettingsPage() {
   const organisation = useOrganisation()
-  const canEdit = roleAtLeast(organisation.role, 'accountant')
+  const canEdit = can(organisation, 'sales', 'post')
   const key = useSalesKey()
   const refresh = useRefreshSales()
   const accounts = useAccounts()

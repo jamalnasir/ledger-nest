@@ -70,7 +70,7 @@ def _check_code_is_free(session: Session, code: str, *, except_id: int | None = 
 
 def _check_parent(session: Session, account: Account, parent_id: int) -> None:
     """A parent must be of the same type, hold no entries itself, and not sit below `account`."""
-    parent = session.get(Account, parent_id)
+    parent = session.scalar(select(Account).where(Account.id == parent_id))
     if parent is None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Parent account not found")
     if parent.type is not account.type:
@@ -90,7 +90,11 @@ def _check_parent(session: Session, account: Account, parent_id: int) -> None:
                 status.HTTP_422_UNPROCESSABLE_CONTENT,
                 "An account cannot be placed under itself",
             )
-        ancestor = None if ancestor.parent_id is None else session.get(Account, ancestor.parent_id)
+        ancestor = (
+            None
+            if ancestor.parent_id is None
+            else session.scalar(select(Account).where(Account.id == ancestor.parent_id))
+        )
 
 
 def create_account(session: Session, actor: Actor, body: AccountCreateIn) -> Account:

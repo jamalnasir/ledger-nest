@@ -1,7 +1,8 @@
 import type { OrderStatus } from '../../api/purchase-order-types.ts'
+import { documentLabel } from '../../utils/numbering.ts'
 
 export function orderLabel(order: { number: number | null }): string {
-  return order.number === null ? 'Draft' : `PO-${String(order.number).padStart(4, '0')}`
+  return documentLabel('purchase_order', order.number)
 }
 
 export const ORDER_COLORS: Record<OrderStatus, string> = {

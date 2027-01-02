@@ -24,7 +24,10 @@ def create_app() -> FastAPI:
         openapi_url="/api/openapi.json",
     )
 
-    api = APIRouter(prefix="/api")
+    # Health checks keep an unversioned address, which the container health check calls.
+    application.include_router(health.router, prefix="/api")
+
+    api = APIRouter(prefix="/api/v1")
     api.include_router(health.router)
     api.include_router(auth_router)
     api.include_router(organisations_router)

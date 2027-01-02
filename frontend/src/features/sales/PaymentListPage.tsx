@@ -5,7 +5,7 @@ import { Link } from 'react-router'
 
 import { apiFetch } from '../../api/client.ts'
 import type { PaymentPage } from '../../api/sales-types.ts'
-import { roleAtLeast } from '../../api/types.ts'
+import { can } from '../../api/types.ts'
 import { FormError } from '../../components/FormError.tsx'
 import { formatDate } from '../../utils/dates.ts'
 import { formatMoney } from '../../utils/money.ts'
@@ -33,7 +33,7 @@ export function PaymentListPage() {
     <>
       <Group justify="space-between">
         <Text c="dimmed">Money received from customers, each against one or more invoices.</Text>
-        {roleAtLeast(organisation.role, 'accountant') && (
+        {can(organisation, 'sales', 'post') && (
           <Button component={Link} to="/sales/payments/new">
             Record payment
           </Button>

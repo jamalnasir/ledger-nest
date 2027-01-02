@@ -5,7 +5,7 @@ import { Link, useParams } from 'react-router'
 
 import { apiFetch } from '../../api/client.ts'
 import type { Payment } from '../../api/sales-types.ts'
-import { roleAtLeast } from '../../api/types.ts'
+import { can } from '../../api/types.ts'
 import { FormError } from '../../components/FormError.tsx'
 import { formatDate } from '../../utils/dates.ts'
 import { formatMoney } from '../../utils/money.ts'
@@ -47,7 +47,7 @@ export function PaymentPage() {
   const data = payment.data
   const money = (value: string) => formatMoney(value, organisation.base_currency)
   const label = paymentLabel(data)
-  const isAccountant = roleAtLeast(organisation.role, 'accountant')
+  const isAccountant = can(organisation, 'sales', 'post')
   const unallocated = toUnits(data.unallocated) > 0n
 
   return (

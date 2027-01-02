@@ -18,9 +18,9 @@ from app.ledger.models import (
 from app.tenancy.context import tenant_context
 from tests.helpers import Account, register
 
-ACCOUNTS = "/api/ledger/accounts"
-ENTRIES = "/api/ledger/journal-entries"
-YEARS = "/api/ledger/fiscal-years"
+ACCOUNTS = "/api/v1/ledger/accounts"
+ENTRIES = "/api/v1/ledger/journal-entries"
+YEARS = "/api/v1/ledger/fiscal-years"
 TODAY = utcnow().date()
 YEAR = TODAY.year
 
@@ -61,7 +61,7 @@ def _member(client: TestClient, owner: Account, email: str, role: str) -> Accoun
     """A second user with `role` in the owner's organisation."""
     other = register(client, email, f"{role} own co")
     added = client.post(
-        "/api/organisations/current/members",
+        "/api/v1/organisations/current/members",
         json={"email": email, "role": role},
         headers=owner.headers,
     )
@@ -304,7 +304,7 @@ def test_reversal_cancels_the_entry_and_leaves_it_in_place(client: TestClient) -
         again = client.post(f"{ENTRIES}/{entry_id}/reverse", json=body, headers=ada.headers)
         assert again.status_code == 409
 
-    balance = client.get("/api/ledger/trial-balance", headers=ada.headers).json()
+    balance = client.get("/api/v1/ledger/trial-balance", headers=ada.headers).json()
     assert (balance["total_debit"], balance["total_credit"]) == ("0.0000", "0.0000")
 
 
@@ -365,7 +365,7 @@ def test_nothing_posts_into_a_closed_or_locked_period(client: TestClient) -> Non
     ada = register(client, "ada@example.com")
     codes = _codes(client, ada)
     march = date(YEAR, 3, 15)
-    period = f"/api/ledger/periods/{_period_id(client, ada, 3)}"
+    period = f"/api/v1/ledger/periods/{_period_id(client, ada, 3)}"
 
     closed = client.post(f"{period}/close", headers=ada.headers)
     assert (closed.status_code, closed.json()["status"]) == (200, "closed")
@@ -390,7 +390,7 @@ def test_nothing_posts_into_a_closed_or_locked_period(client: TestClient) -> Non
 def test_a_reversal_needs_an_open_period_too(client: TestClient) -> None:
     ada = register(client, "ada@example.com")
     entry = _post(client, ada, on=date(YEAR, 2, 10))
-    client.post(f"/api/ledger/periods/{_period_id(client, ada, 2)}/close", headers=ada.headers)
+    client.post(f"/api/v1/ledger/periods/{_period_id(client, ada, 2)}/close", headers=ada.headers)
 
     url = f"{ENTRIES}/{entry['id']}/reverse"
     same_month = client.post(url, json={"entry_date": f"{YEAR}-02-20"}, headers=ada.headers)
@@ -439,7 +439,7 @@ def test_trial_balance_and_account_transactions(client: TestClient) -> None:
     client.post(ENTRIES, json=_body(codes, "999"), headers=ada.headers)
 
     balance = client.get(
-        "/api/ledger/trial-balance", params={"as_of": f"{YEAR}-01-01"}, headers=ada.headers
+        "/api/v1/ledger/trial-balance", params={"as_of": f"{YEAR}-01-01"}, headers=ada.headers
     ).json()
     assert [(r["code"], r["debit"], r["credit"]) for r in balance["rows"]] == [
         ("1010", "700.0000", "0.0000"),
@@ -449,7 +449,7 @@ def test_trial_balance_and_account_transactions(client: TestClient) -> None:
     assert (balance["total_debit"], balance["total_credit"]) == ("1000.0000", "1000.0000")
 
     before = client.get(
-        "/api/ledger/trial-balance", params={"as_of": f"{YEAR - 1}-12-31"}, headers=ada.headers
+        "/api/v1/ledger/trial-balance", params={"as_of": f"{YEAR - 1}-12-31"}, headers=ada.headers
     ).json()
     assert before["rows"] == []
 
@@ -481,10 +481,10 @@ def test_roles(client: TestClient) -> None:
     clerk = _member(client, owner, "clerk@example.com", "clerk")
     accountant = _member(client, owner, "accountant@example.com", "accountant")
     new_account = {"code": "1999", "name": "Test", "type": "asset"}
-    period = f"/api/ledger/periods/{_period_id(client, owner, 6)}/close"
+    period = f"/api/v1/ledger/periods/{_period_id(client, owner, 6)}/close"
 
     # A viewer reads everything and changes nothing.
-    for path in (ACCOUNTS, ENTRIES, YEARS, "/api/ledger/trial-balance"):
+    for path in (ACCOUNTS, ENTRIES, YEARS, "/api/v1/ledger/trial-balance"):
         assert client.get(path, headers=viewer.headers).status_code == 200, path
     assert client.post(ENTRIES, json=_body(codes), headers=viewer.headers).status_code == 403
 
@@ -526,12 +526,12 @@ def test_one_organisation_cannot_reach_anothers_ledger(client: TestClient) -> No
         )
     ).status_code == 404
     assert client.get(ENTRIES, headers=bob.headers).json()["total"] == 0
-    assert client.get("/api/ledger/trial-balance", headers=bob.headers).json()["rows"] == []
+    assert client.get("/api/v1/ledger/trial-balance", headers=bob.headers).json()["rows"] == []
 
     account = f"{ACCOUNTS}/{ada_codes['1010']}"
     assert client.get(f"{account}/transactions", headers=bob.headers).status_code == 404
     assert client.delete(account, headers=bob.headers).status_code == 404
-    period = f"/api/ledger/periods/{_period_id(client, ada, 1)}/close"
+    period = f"/api/v1/ledger/periods/{_period_id(client, ada, 1)}/close"
     assert client.post(period, headers=bob.headers).status_code == 404
 
     # Another organisation's account cannot be used in an entry or as a parent.
@@ -634,7 +634,7 @@ def test_an_entry_in_a_foreign_currency_is_kept_in_both(client: TestClient) -> N
     ).json()
     assert (reversal["currency"], reversal["lines"][0]["foreign_credit"]) == ("EUR", "100.0000")
     balance = client.get(
-        "/api/ledger/trial-balance", params={"as_of": str(TODAY)}, headers=ada.headers
+        "/api/v1/ledger/trial-balance", params={"as_of": str(TODAY)}, headers=ada.headers
     ).json()
     assert (balance["total_debit"], balance["total_credit"]) == ("0.0000", "0.0000")
 

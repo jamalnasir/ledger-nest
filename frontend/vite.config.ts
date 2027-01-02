@@ -13,5 +13,7 @@ export default defineConfig({
   },
   test: {
     environment: 'jsdom',
+    // Browser tests are run by Playwright, against a running stack.
+    exclude: ['e2e/**', 'node_modules/**', 'dist/**'],
   },
 })

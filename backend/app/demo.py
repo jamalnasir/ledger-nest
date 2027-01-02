@@ -41,7 +41,9 @@ from app.sales.schemas import (
     TaxRateIn,
 )
 from app.tenancy.context import tenant_context
-from app.tenancy.models import Membership, Role, Tenant
+from app.tenancy.models import Company, Membership, Role, Tenant
+from app.tenancy.schemas import CompanyIn
+from app.tenancy.service import create_company
 
 DEMO_ORGANISATION = "Demo Trading Co"
 DEMO_SLUG = "demo-trading-co"
@@ -241,6 +243,13 @@ def sync_demo_data(session: Session) -> str:
         else:
             membership.role = role
 
+    # An organisation made before companies existed gets its first company here.
+    with tenant_context(tenant.id):
+        has_company = session.scalar(select(func.count(Company.id)))
+    if not has_company:
+        create_company(
+            session, tenant, CompanyIn(name=DEMO_ORGANISATION, base_currency="USD"), None, None
+        )
     actor = Actor(tenant_id=tenant.id)
     set_up_ledger(session, actor)
     _add_sample_entries(session, actor)

@@ -14,10 +14,11 @@ import {
   type Icon,
 } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
+import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 
 import { apiFetch } from '../../api/client.ts'
-import { roleAtLeast } from '../../api/types.ts'
+import { can } from '../../api/types.ts'
 import { FormError } from '../../components/FormError.tsx'
 import { formatDate, todayIso } from '../../utils/dates.ts'
 import { formatMoney } from '../../utils/money.ts'
@@ -162,8 +163,24 @@ function QuickAction({ to, label, icon: IconFor }: { to: string; label: string; 
   )
 }
 
+/** The dashboard draws on every module's figures, so it needs the reports permission. */
 export function DashboardPage() {
   const organisation = useOrganisation()
+  const { t } = useTranslation()
+  if (!can(organisation, 'reports', 'view')) {
+    return (
+      <Stack gap="xs">
+        <Title order={2}>{t('Welcome to {{name}}', { name: organisation.name })}</Title>
+        <Text c="dimmed">{t('Pick a section from the menu to start working.')}</Text>
+      </Stack>
+    )
+  }
+  return <DashboardContent />
+}
+
+function DashboardContent() {
+  const organisation = useOrganisation()
+  const { t } = useTranslation()
   const key = useLedgerKey()
   const dashboard = useQuery({
     // Today where the user is, which near midnight is not the server's day.
@@ -172,19 +189,19 @@ export function DashboardPage() {
   })
   const money = (value: string) => formatMoney(value, organisation.base_currency)
   const data = dashboard.data
-  const canWrite = roleAtLeast(organisation.role, 'clerk')
-  const canPost = roleAtLeast(organisation.role, 'accountant')
+  const canWrite = can(organisation, 'sales', 'draft')
+  const canPost = can(organisation, 'ledger', 'post')
 
   const todo = data
     ? [
         {
           count: data.unmatched_statement_lines,
-          label: 'Bank statement lines to match',
+          label: t('Bank statement lines to match'),
           to: '/banking',
         },
-        { count: data.draft_invoices, label: 'Draft invoices and credit notes', to: '/sales' },
-        { count: data.draft_bills, label: 'Draft bills and vendor credits', to: '/purchases' },
-        { count: data.draft_entries, label: 'Draft journal entries', to: '/ledger' },
+        { count: data.draft_invoices, label: t('Draft invoices and credit notes'), to: '/sales' },
+        { count: data.draft_bills, label: t('Draft bills and vendor credits'), to: '/purchases' },
+        { count: data.draft_entries, label: t('Draft journal entries'), to: '/ledger' },
       ].filter((item) => item.count > 0)
     : []
 
@@ -193,55 +210,58 @@ export function DashboardPage() {
       <div>
         <Title order={2}>{organisation.name}</Title>
         <Text c="dimmed">
-          {data ? `Where things stand on ${formatDate(data.as_of)}` : 'Overview'} · amounts in{' '}
-          {organisation.base_currency}
+          {data
+            ? t('Where things stand on {{date}}', { date: formatDate(data.as_of) })
+            : t('Overview')}
+          {', '}
+          {t('amounts in {{currency}}', { currency: organisation.base_currency })}
         </Text>
       </div>
       <FormError error={dashboard.error} />
-      {dashboard.isPending && <Loader aria-label="Loading overview" />}
+      {dashboard.isPending && <Loader aria-label={t('Loading overview')} />}
       {data && (
         <>
           <SimpleGrid cols={{ base: 1, xs: 2, lg: 4 }}>
             <Figure
-              label="Cash"
+              label={t('Cash')}
               icon={IconCash}
               value={money(data.cash)}
               note={
                 data.bank_accounts === 0
-                  ? 'Add your bank accounts under Banking'
-                  : `In ${data.bank_accounts} bank ${data.bank_accounts === 1 ? 'account' : 'accounts'}`
+                  ? t('Add your bank accounts under Banking')
+                  : t('In {{count}} bank account', { count: data.bank_accounts })
               }
               to="/banking"
             />
             <Figure
-              label="Customers owe you"
+              label={t('Customers owe you')}
               icon={IconFileInvoice}
               value={money(data.receivables)}
               note={
                 Number(data.receivables_overdue) > 0
-                  ? `${money(data.receivables_overdue)} is overdue`
-                  : 'Nothing is overdue'
+                  ? t('{{amount}} is overdue', { amount: money(data.receivables_overdue) })
+                  : t('Nothing is overdue')
               }
               warning={Number(data.receivables_overdue) > 0}
               to="/reports/aged-receivables"
             />
             <Figure
-              label="You owe vendors"
+              label={t('You owe vendors')}
               icon={IconTruckDelivery}
               value={money(data.payables)}
               note={
                 Number(data.payables_overdue) > 0
-                  ? `${money(data.payables_overdue)} is overdue`
-                  : 'Nothing is overdue'
+                  ? t('{{amount}} is overdue', { amount: money(data.payables_overdue) })
+                  : t('Nothing is overdue')
               }
               warning={Number(data.payables_overdue) > 0}
               to="/reports/aged-payables"
             />
             <Figure
-              label={data.net_profit.startsWith('-') ? 'Loss this year' : 'Profit this year'}
+              label={data.net_profit.startsWith('-') ? t('Loss this year') : t('Profit this year')}
               icon={IconChartLine}
               value={money(data.net_profit.replace('-', ''))}
-              note={`Since ${formatDate(data.year_start)}`}
+              note={t('Since {{date}}', { date: formatDate(data.year_start) })}
               warning={data.net_profit.startsWith('-')}
               to="/reports/profit-and-loss"
             />
@@ -254,18 +274,18 @@ export function DashboardPage() {
                   <Group justify="space-between">
                     <Group gap="xs">
                       <IconReportMoney size={18} stroke={1.7} color="var(--mantine-color-orange-6)" />
-                      <Text fw={600}>Income by month</Text>
+                      <Text fw={600}>{t('Income by month')}</Text>
                     </Group>
                     <Text size="xs" c="dimmed">
-                      The figure in each bar is what was left after expenses
+                      {t('The figure in each bar is what was left after expenses')}
                     </Text>
                   </Group>
                   <MonthBars months={data.months} money={money} />
                   <SimpleGrid cols={{ base: 1, xs: 3 }}>
                     {[
-                      { label: 'Income this year', value: data.income },
-                      { label: 'Expenses this year', value: data.expenses },
-                      { label: 'Left over', value: data.net_profit },
+                      { label: t('Income this year'), value: data.income },
+                      { label: t('Expenses this year'), value: data.expenses },
+                      { label: t('Left over'), value: data.net_profit },
                     ].map((item) => (
                       <Card key={item.label} withBorder padding="sm">
                         <Text size="xs" c="dimmed">
@@ -284,11 +304,11 @@ export function DashboardPage() {
                   <Stack gap="sm">
                     <Group gap="xs">
                       <IconChecklist size={18} stroke={1.7} color="var(--mantine-color-orange-6)" />
-                      <Text fw={600}>Waiting for you</Text>
+                      <Text fw={600}>{t('Waiting for you')}</Text>
                     </Group>
                     {todo.length === 0 && (
                       <Text c="dimmed" size="sm">
-                        Nothing. Everything is up to date.
+                        {t('Nothing. Everything is up to date.')}
                       </Text>
                     )}
                     {todo.map((item) => (
@@ -306,16 +326,16 @@ export function DashboardPage() {
                 {canWrite && (
                   <Card withBorder style={{ flex: 1 }}>
                     <Stack gap="md">
-                      <Text fw={600}>Quick actions</Text>
+                      <Text fw={600}>{t('Quick actions')}</Text>
                       <SimpleGrid cols={2} verticalSpacing="lg">
-                        <QuickAction to="/sales/invoices/new" label="New invoice" icon={IconReceipt2} />
-                        <QuickAction to="/purchases/bills/new" label="New bill" icon={IconShoppingCart} />
-                        <QuickAction to="/ledger/entries/new" label="New journal entry" icon={IconNotebook} />
-                        <QuickAction to="/banking" label="Match bank lines" icon={IconBuildingBank} />
+                        <QuickAction to="/sales/invoices/new" label={t('New invoice')} icon={IconReceipt2} />
+                        <QuickAction to="/purchases/bills/new" label={t('New bill')} icon={IconShoppingCart} />
+                        <QuickAction to="/ledger/entries/new" label={t('New journal entry')} icon={IconNotebook} />
+                        <QuickAction to="/banking" label={t('Match bank lines')} icon={IconBuildingBank} />
                         {canPost && (
                           <>
-                            <QuickAction to="/sales/payments/new" label="Payment received" icon={IconCash} />
-                            <QuickAction to="/purchases/payments/new" label="Pay a vendor" icon={IconArrowsExchange} />
+                            <QuickAction to="/sales/payments/new" label={t('Payment received')} icon={IconCash} />
+                            <QuickAction to="/purchases/payments/new" label={t('Pay a vendor')} icon={IconArrowsExchange} />
                           </>
                         )}
                       </SimpleGrid>

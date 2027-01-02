@@ -5,7 +5,7 @@ import { Link } from 'react-router'
 
 import { apiFetch } from '../../api/client.ts'
 import type { PurchaseOrderPage } from '../../api/purchase-order-types.ts'
-import { roleAtLeast } from '../../api/types.ts'
+import { can } from '../../api/types.ts'
 import { FormError } from '../../components/FormError.tsx'
 import { formatDate } from '../../utils/dates.ts'
 import { formatMoney } from '../../utils/money.ts'
@@ -36,7 +36,7 @@ export function PurchaseOrderListPage() {
           What you have ordered from vendors. An order records nothing in the books; when the
           vendor's bill arrives, turn the order into a bill.
         </Text>
-        {roleAtLeast(organisation.role, 'clerk') && (
+        {can(organisation, 'purchases', 'draft') && (
           <Button component={Link} to="/purchases/orders/new">
             New purchase order
           </Button>

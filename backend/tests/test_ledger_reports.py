@@ -10,8 +10,8 @@ from tests.helpers import Account, register
 from tests.test_ledger import ACCOUNTS, ENTRIES, YEARS, _codes, _member, _period_id, _post
 
 YEAR = utcnow().year
-PNL = "/api/ledger/profit-and-loss"
-SHEET = "/api/ledger/balance-sheet"
+PNL = "/api/v1/ledger/profit-and-loss"
+SHEET = "/api/v1/ledger/balance-sheet"
 WHOLE_YEAR = {"date_from": f"{YEAR}-01-01", "date_to": f"{YEAR}-12-31"}
 YEAR_END = {"as_of": f"{YEAR}-12-31"}
 
@@ -146,7 +146,9 @@ def test_closing_a_year_moves_profit_to_retained_earnings(client: TestClient) ->
     report = client.get(PNL, params=WHOLE_YEAR, headers=ada.headers).json()
     assert report["net_profit"] == "380.0000"
     # Income and expense accounts are at zero after closing.
-    balance = client.get("/api/ledger/trial-balance", params=YEAR_END, headers=ada.headers).json()
+    balance = client.get(
+        "/api/v1/ledger/trial-balance", params=YEAR_END, headers=ada.headers
+    ).json()
     assert {r["code"]: (r["debit"], r["credit"]) for r in balance["rows"]}["4000"] == (
         "0.0000",
         "0.0000",
@@ -172,7 +174,7 @@ def test_a_closed_year_takes_no_more_entries(client: TestClient) -> None:
     }
     assert client.post(ENTRIES, json=late, headers=ada.headers).status_code == 409
     # Its periods cannot be reopened one by one, and its closing entry cannot be reversed.
-    period = f"/api/ledger/periods/{_period_id(client, ada, 6)}/reopen"
+    period = f"/api/v1/ledger/periods/{_period_id(client, ada, 6)}/reopen"
     refused = client.post(period, headers=ada.headers)
     assert refused.status_code == 409
     assert "Reopen the financial year" in refused.json()["detail"]
@@ -203,7 +205,7 @@ def test_reopening_a_year_undoes_the_closing(client: TestClient) -> None:
     assert original["reversed_by_id"] is not None
 
     # More entries can go in once a period is reopened, and the year closes again with them.
-    client.post(f"/api/ledger/periods/{_period_id(client, ada, 6)}/reopen", headers=ada.headers)
+    client.post(f"/api/v1/ledger/periods/{_period_id(client, ada, 6)}/reopen", headers=ada.headers)
     _post(client, ada, amount="20", debit="6200", credit="1010", on=date(YEAR, 6, 1))
     again = _close(client, ada, year_id).json()[0]
     assert again["closed"] is True
@@ -268,7 +270,7 @@ def test_closing_rules(client: TestClient) -> None:
     assert client.post(f"{YEARS}/999999/reopen", headers=ada.headers).status_code == 404
 
     # A locked last period makes the closing impossible.
-    december = f"/api/ledger/periods/{_period_id(client, ada, 12)}"
+    december = f"/api/v1/ledger/periods/{_period_id(client, ada, 12)}"
     client.post(f"{december}/lock", headers=ada.headers)
     locked = _close(client, ada, year_id)
     assert locked.status_code == 409
@@ -293,7 +295,7 @@ def test_closing_with_an_inactive_account_and_a_locked_year_stays_closed(
     assert sheet["unclosed_earnings"] == "0.0000"
 
     # Locking the last period makes the closing permanent.
-    client.post(f"/api/ledger/periods/{_period_id(client, ada, 12)}/lock", headers=ada.headers)
+    client.post(f"/api/v1/ledger/periods/{_period_id(client, ada, 12)}/lock", headers=ada.headers)
     assert client.post(f"{YEARS}/{year_id}/reopen", headers=ada.headers).status_code == 409
 
 

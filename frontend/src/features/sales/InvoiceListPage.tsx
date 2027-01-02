@@ -16,7 +16,7 @@ import { Link, useSearchParams } from 'react-router'
 
 import { apiFetch } from '../../api/client.ts'
 import type { InvoicePage } from '../../api/sales-types.ts'
-import { roleAtLeast } from '../../api/types.ts'
+import { can } from '../../api/types.ts'
 import { FormError } from '../../components/FormError.tsx'
 import { formatDate } from '../../utils/dates.ts'
 import { formatMoney } from '../../utils/money.ts'
@@ -99,7 +99,7 @@ export function InvoiceListPage() {
             ]}
           />
         </Group>
-        {roleAtLeast(organisation.role, 'clerk') && (
+        {can(organisation, 'sales', 'draft') && (
           <Button
             component={Link}
             to={kind === 'invoice' ? '/sales/invoices/new' : '/sales/credit-notes/new'}

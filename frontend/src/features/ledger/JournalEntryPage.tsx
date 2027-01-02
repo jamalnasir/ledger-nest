@@ -18,13 +18,13 @@ import { Link, useNavigate, useParams } from 'react-router'
 
 import { apiFetch } from '../../api/client.ts'
 import type { JournalEntry } from '../../api/ledger-types.ts'
-import { roleAtLeast } from '../../api/types.ts'
+import { can } from '../../api/types.ts'
 import { FormError } from '../../components/FormError.tsx'
 import { formatDate, todayIso } from '../../utils/dates.ts'
 import { fromUnits, toUnits } from '../../utils/decimal.ts'
 import { formatMoney } from '../../utils/money.ts'
 import { useOrganisation } from '../auth/auth-context.ts'
-import { entryLabel, useLedgerKey } from './ledger-api.ts'
+import { entryLabel, useBranches, useDepartments, useLedgerKey } from './ledger-api.ts'
 
 /** The documents that post journal entries, and where each one is shown. */
 const SOURCES = {
@@ -41,10 +41,12 @@ export function JournalEntryPage() {
   const queryClient = useQueryClient()
   const key = useLedgerKey()
   const path = `/ledger/journal-entries/${entryId}`
-  const isClerk = roleAtLeast(organisation.role, 'clerk')
-  const isAccountant = roleAtLeast(organisation.role, 'accountant')
+  const isClerk = can(organisation, 'ledger', 'draft')
+  const isAccountant = can(organisation, 'ledger', 'post')
 
   const [dialog, setDialog] = useState<'reverse' | 'delete' | null>(null)
+  const branches = useBranches().data ?? []
+  const departments = useDepartments().data ?? []
   const [reversalDate, setReversalDate] = useState(todayIso)
 
   const entry = useQuery({
@@ -207,7 +209,19 @@ export function JournalEntryPage() {
                     {line.account_code} {line.account_name}
                   </Anchor>
                 </Table.Td>
-                <Table.Td>{line.description}</Table.Td>
+                <Table.Td>
+                  {line.description}
+                  {(line.branch_id !== null || line.department_id !== null) && (
+                    <Text size="xs" c="dimmed">
+                      {[
+                        branches.find((b) => b.id === line.branch_id)?.name,
+                        departments.find((d) => d.id === line.department_id)?.name,
+                      ]
+                        .filter(Boolean)
+                        .join(' / ')}
+                    </Text>
+                  )}
+                </Table.Td>
                 {data.currency && (
                   <>
                     <Table.Td ta="right" c="dimmed">

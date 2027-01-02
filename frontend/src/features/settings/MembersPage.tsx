@@ -6,6 +6,7 @@ import {
   Group,
   Loader,
   Modal,
+  MultiSelect,
   NativeSelect,
   Stack,
   Table,
@@ -20,6 +21,7 @@ import { z } from 'zod'
 
 import { apiFetch } from '../../api/client.ts'
 import {
+  type CustomRole,
   type Invitation,
   type InvitationCreated,
   type Member,
@@ -77,11 +79,40 @@ export function MembersPage() {
       apiFetch(`${INVITATIONS}/${invitation.id}`, { method: 'DELETE' }),
     onSuccess: refresh,
   })
+  // A member has a built-in role or one the organisation made; the picker offers both.
+  const customRoles = useQuery({
+    queryKey: ['roles', organisation.id],
+    queryFn: () => apiFetch<CustomRole[]>('/organisations/current/roles'),
+  })
+  const roleOptions = (builtIn: readonly Role[]) => [
+    { group: 'Built-in', items: builtIn.map((role) => ({ value: role, label: role })) },
+    {
+      group: 'Your roles',
+      items: (customRoles.data ?? []).map((role) => ({
+        value: `custom:${role.id}`,
+        label: role.name,
+      })),
+    },
+  ]
   const changeRole = useMutation({
-    mutationFn: ({ id, role }: { id: number; role: Role }) =>
-      apiFetch<Member>(`${MEMBERS}/${id}`, { method: 'PATCH', body: { role } }),
+    mutationFn: ({ id, value }: { id: number; value: string }) =>
+      apiFetch<Member>(`${MEMBERS}/${id}`, {
+        method: 'PATCH',
+        body: value.startsWith('custom:')
+          ? { custom_role_id: Number(value.slice(7)) }
+          : { role: value },
+      }),
     onSettled: refresh,
   })
+  const changeCompanies = useMutation({
+    mutationFn: ({ id, company_ids }: { id: number; company_ids: number[] }) =>
+      apiFetch<Member>(`${MEMBERS}/${id}`, { method: 'PATCH', body: { company_ids } }),
+    onSettled: refresh,
+  })
+  const companyOptions = organisation.companies.map((company) => ({
+    value: String(company.id),
+    label: company.name,
+  }))
   const remove = useMutation({
     mutationFn: (member: Member) => apiFetch(`${MEMBERS}/${member.id}`, { method: 'DELETE' }),
     onSuccess: async (_result, member) => {
@@ -164,16 +195,17 @@ export function MembersPage() {
         </div>
       )}
 
-      <FormError error={members.error ?? changeRole.error} />
+      <FormError error={members.error ?? changeRole.error ?? changeCompanies.error} />
       {members.isPending && <Loader aria-label="Loading members" />}
       {members.data && (
-        <Table.ScrollContainer minWidth={560}>
+        <Table.ScrollContainer minWidth={720}>
           <Table verticalSpacing="sm">
             <Table.Thead>
               <Table.Tr>
                 <Table.Th>Name</Table.Th>
                 <Table.Th>Email</Table.Th>
                 <Table.Th>Role</Table.Th>
+                {companyOptions.length > 1 && <Table.Th>Companies</Table.Th>}
                 <Table.Th>Joined</Table.Th>
                 <Table.Th />
               </Table.Tr>
@@ -195,17 +227,39 @@ export function MembersPage() {
                     <Table.Td>
                       <NativeSelect
                         aria-label={`Role of ${member.full_name}`}
-                        data={locked ? ROLES : assignableRoles}
-                        value={member.role}
+                        data={roleOptions(locked ? ROLES : assignableRoles)}
+                        value={
+                          member.custom_role_id === null
+                            ? member.role
+                            : `custom:${member.custom_role_id}`
+                        }
                         disabled={locked || changeRole.isPending}
                         onChange={(event) =>
-                          changeRole.mutate({
-                            id: member.id,
-                            role: event.currentTarget.value as Role,
-                          })
+                          changeRole.mutate({ id: member.id, value: event.currentTarget.value })
                         }
                       />
                     </Table.Td>
+                    {companyOptions.length > 1 && (
+                      <Table.Td maw={260}>
+                        {member.role === 'owner' ? (
+                          <Text c="dimmed">All companies</Text>
+                        ) : (
+                          <MultiSelect
+                            aria-label={`Companies of ${member.full_name}`}
+                            placeholder={member.company_ids.length === 0 ? 'All companies' : ''}
+                            data={companyOptions}
+                            value={member.company_ids.map(String)}
+                            disabled={locked || changeCompanies.isPending}
+                            onChange={(values) =>
+                              changeCompanies.mutate({
+                                id: member.id,
+                                company_ids: values.map(Number),
+                              })
+                            }
+                          />
+                        )}
+                      </Table.Td>
+                    )}
                     <Table.Td>{new Date(member.joined_at).toLocaleDateString()}</Table.Td>
                     <Table.Td>
                       <Button

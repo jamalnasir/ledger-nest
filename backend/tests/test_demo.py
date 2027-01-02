@@ -21,7 +21,7 @@ def demo_mode(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _login(client: TestClient, email: str) -> int:
-    response = client.post("/api/auth/login", json={"email": email, "password": DEMO_PASSWORD})
+    response = client.post("/api/v1/auth/login", json={"email": email, "password": DEMO_PASSWORD})
     return response.status_code
 
 
@@ -29,7 +29,7 @@ def test_demo_accounts_are_hidden_and_absent_by_default(client: TestClient, engi
     with Session(engine) as session:
         sync_demo_data(session)
         assert session.scalar(select(func.count(User.id))) == 0
-    assert client.get("/api/auth/demo-accounts").json() == []
+    assert client.get("/api/v1/auth/demo-accounts").json() == []
     assert _login(client, DEMO_ACCOUNTS[0][1]) == 401
 
 
@@ -57,16 +57,16 @@ def test_demo_mode_seeds_one_account_per_role(client: TestClient, engine: Engine
             assert session.scalars(select(VendorPayment.amount)).one() == 2500
             assert session.scalars(select(BankAccount.name)).one() == "Main bank account"
 
-    listed = client.get("/api/auth/demo-accounts").json()
+    listed = client.get("/api/v1/auth/demo-accounts").json()
     assert [a["role"] for a in listed] == ["owner", "admin", "accountant", "clerk", "viewer"]
 
     for account in listed:
         login = client.post(
-            "/api/auth/login", json={"email": account["email"], "password": account["password"]}
+            "/api/v1/auth/login", json={"email": account["email"], "password": account["password"]}
         )
         assert login.status_code == 200
         me = client.get(
-            "/api/auth/me", headers={"Authorization": f"Bearer {login.json()['access_token']}"}
+            "/api/v1/auth/me", headers={"Authorization": f"Bearer {login.json()['access_token']}"}
         ).json()
         assert [(o["name"], o["role"]) for o in me["organisations"]] == [
             ("Demo Trading Co", account["role"])
@@ -86,5 +86,5 @@ def test_leaving_demo_mode_locks_the_demo_accounts(
     with Session(engine) as session:
         sync_demo_data(session)
     assert _login(client, "owner@demo.example.com") == 401
-    assert client.post("/api/auth/refresh").status_code == 401
-    assert client.get("/api/auth/demo-accounts").json() == []
+    assert client.post("/api/v1/auth/refresh").status_code == 401
+    assert client.get("/api/v1/auth/demo-accounts").json() == []

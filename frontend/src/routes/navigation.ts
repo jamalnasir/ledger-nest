@@ -1,4 +1,4 @@
-import type { Role } from '../api/types.ts'
+import type { Module, Role } from '../api/types.ts'
 
 export interface NavigationItem {
   path: string
@@ -6,6 +6,8 @@ export interface NavigationItem {
   summary: string
   /** The least powerful role that may open the page. Omitted: every member. */
   minimumRole?: Role
+  /** The module the page belongs to; hidden from a member with no access to it. */
+  module?: Module
   /** Pages inside this one, shown under it in the menu while it is open. */
   children?: { path: string; label: string }[]
 }
@@ -14,16 +16,20 @@ export const navigation: NavigationItem[] = [
   { path: '/', label: 'Dashboard', summary: 'Cash, what is owed, profit, and what needs attention.' },
   {
     path: '/ledger',
+    module: 'ledger',
     label: 'General ledger',
     summary: 'Chart of accounts, journals and periods.',
     children: [
       { path: '/ledger', label: 'Journal entries' },
       { path: '/ledger/accounts', label: 'Chart of accounts' },
       { path: '/ledger/periods', label: 'Periods' },
+      { path: '/ledger/dimensions', label: 'Branches and departments' },
+      { path: '/ledger/opening-balances', label: 'Opening balances' },
     ],
   },
   {
     path: '/sales',
+    module: 'sales',
     label: 'Sales',
     summary: 'Customers, invoices and payments received.',
     children: [
@@ -35,6 +41,7 @@ export const navigation: NavigationItem[] = [
   },
   {
     path: '/purchases',
+    module: 'purchases',
     label: 'Purchases',
     summary: 'Vendors, bills and payments made.',
     children: [
@@ -45,9 +52,15 @@ export const navigation: NavigationItem[] = [
       { path: '/purchases/settings', label: 'Settings' },
     ],
   },
-  { path: '/banking', label: 'Banking', summary: 'Bank accounts, statements and reconciliation.' },
+  {
+    path: '/banking',
+    module: 'banking',
+    label: 'Banking',
+    summary: 'Bank accounts, statements and reconciliation.',
+  },
   {
     path: '/reports',
+    module: 'reports',
     label: 'Reports',
     summary: 'Trial balance, profit and loss, balance sheet, aged receivables and payables.',
     children: [
@@ -64,10 +77,32 @@ export const navigation: NavigationItem[] = [
 export const settingsNavigation: NavigationItem[] = [
   { path: '/settings/organisation', label: 'Organisation', summary: 'Name and currency.' },
   {
+    path: '/settings/companies',
+    label: 'Companies',
+    summary: 'The legal entities of the organisation, each with its own books.',
+  },
+  {
+    path: '/settings/numbering',
+    module: 'ledger',
+    label: 'Document numbers',
+    summary: 'Prefixes and next numbers of invoices, bills, payments and orders.',
+  },
+  {
     path: '/settings/members',
     label: 'Members',
     summary: 'People and their roles.',
     minimumRole: 'admin',
+  },
+  {
+    path: '/settings/roles',
+    label: 'Roles',
+    summary: 'Roles of your own, with a level for each part of the application.',
+    minimumRole: 'admin',
+  },
+  {
+    path: '/settings/security',
+    label: 'Security',
+    summary: 'Two-factor sign-in, sessions and sign-in history of your own account.',
   },
   {
     path: '/settings/audit-log',

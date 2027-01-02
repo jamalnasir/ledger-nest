@@ -15,12 +15,14 @@ COOKIE = auth_router.REFRESH_COOKIE
 
 def _refresh_with(cookie_value: str):  # type: ignore[no-untyped-def]
     """Calls /refresh with an explicit cookie, from a client with an empty cookie jar."""
-    return TestClient(app).post("/api/auth/refresh", headers={"Cookie": f"{COOKIE}={cookie_value}"})
+    return TestClient(app).post(
+        "/api/v1/auth/refresh", headers={"Cookie": f"{COOKIE}={cookie_value}"}
+    )
 
 
 def test_register_signs_in_and_creates_an_organisation(client: TestClient) -> None:
     response = client.post(
-        "/api/auth/register",
+        "/api/v1/auth/register",
         json={
             "email": "Ada@Example.com",
             "password": PASSWORD,
@@ -37,10 +39,10 @@ def test_register_signs_in_and_creates_an_organisation(client: TestClient) -> No
     set_cookie = response.headers["set-cookie"]
     assert "HttpOnly" in set_cookie
     assert "SameSite=strict" in set_cookie
-    assert "Path=/api/auth" in set_cookie
+    assert "Path=/api/v1/auth" in set_cookie
 
     me = client.get(
-        "/api/auth/me", headers={"Authorization": f"Bearer {body['access_token']}"}
+        "/api/v1/auth/me", headers={"Authorization": f"Bearer {body['access_token']}"}
     ).json()
     assert [(o["name"], o["role"], o["base_currency"]) for o in me["organisations"]] == [
         ("Analytical Engines", "owner", "GBP")
@@ -50,7 +52,7 @@ def test_register_signs_in_and_creates_an_organisation(client: TestClient) -> No
 def test_register_rejects_a_duplicate_email(client: TestClient) -> None:
     register(client, "ada@example.com")
     response = client.post(
-        "/api/auth/register",
+        "/api/v1/auth/register",
         json={
             "email": "ADA@example.com",
             "password": PASSWORD,
@@ -77,13 +79,13 @@ def test_register_validates_input(client: TestClient, change: dict[str, str]) ->
         "full_name": "Ada",
         "organisation_name": "Acme",
     }
-    assert client.post("/api/auth/register", json=payload | change).status_code == 422
+    assert client.post("/api/v1/auth/register", json=payload | change).status_code == 422
 
 
 def test_login(client: TestClient) -> None:
     register(client, "ada@example.com")
     response = client.post(
-        "/api/auth/login", json={"email": "ADA@example.com", "password": PASSWORD}
+        "/api/v1/auth/login", json={"email": "ADA@example.com", "password": PASSWORD}
     )
     assert response.status_code == 200
     assert response.json()["user"]["email"] == "ada@example.com"
@@ -92,10 +94,10 @@ def test_login(client: TestClient) -> None:
 def test_login_failures_look_the_same(client: TestClient) -> None:
     register(client, "ada@example.com")
     wrong_password = client.post(
-        "/api/auth/login", json={"email": "ada@example.com", "password": "not the password"}
+        "/api/v1/auth/login", json={"email": "ada@example.com", "password": "not the password"}
     )
     unknown_email = client.post(
-        "/api/auth/login", json={"email": "nobody@example.com", "password": PASSWORD}
+        "/api/v1/auth/login", json={"email": "nobody@example.com", "password": PASSWORD}
     )
     assert wrong_password.status_code == unknown_email.status_code == 401
     assert wrong_password.json() == unknown_email.json()
@@ -109,8 +111,8 @@ def test_deactivated_user_is_locked_out(client: TestClient, engine: Engine) -> N
         session.execute(update(User).values(is_active=False))
         session.commit()
 
-    assert client.get("/api/auth/me", headers=account.bearer).status_code == 401
-    login = client.post("/api/auth/login", json={"email": account.email, "password": PASSWORD})
+    assert client.get("/api/v1/auth/me", headers=account.bearer).status_code == 401
+    login = client.post("/api/v1/auth/login", json={"email": account.email, "password": PASSWORD})
     assert login.status_code == 401
     assert _refresh_with(refresh_cookie).status_code == 401
 
@@ -118,8 +120,8 @@ def test_deactivated_user_is_locked_out(client: TestClient, engine: Engine) -> N
 @pytest.mark.parametrize("header", [None, "Bearer not-a-token", "Basic abc"])
 def test_protected_endpoints_need_a_valid_token(client: TestClient, header: str | None) -> None:
     headers = {"Authorization": header} if header else {}
-    assert client.get("/api/auth/me", headers=headers).status_code == 401
-    assert client.get("/api/organisations", headers=headers).status_code == 401
+    assert client.get("/api/v1/auth/me", headers=headers).status_code == 401
+    assert client.get("/api/v1/organisations", headers=headers).status_code == 401
 
 
 def test_a_token_signed_with_another_key_is_rejected(client: TestClient) -> None:
@@ -133,7 +135,7 @@ def test_a_token_signed_with_another_key_is_rejected(client: TestClient) -> None
         algorithm="HS256",
     )
     register(client, "ada@example.com")
-    response = client.get("/api/auth/me", headers={"Authorization": f"Bearer {forged}"})
+    response = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {forged}"})
     assert response.status_code == 401
 
 
@@ -141,17 +143,18 @@ def test_refresh_rotates_the_cookie(client: TestClient) -> None:
     register(client, "ada@example.com")
     first_cookie = client.cookies[COOKIE]
 
-    response = client.post("/api/auth/refresh")
+    response = client.post("/api/v1/auth/refresh")
     assert response.status_code == 200
     assert client.cookies[COOKIE] != first_cookie
     token = response.json()["access_token"]
     assert (
-        client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"}).status_code == 200
+        client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"}).status_code
+        == 200
     )
 
 
 def test_refresh_without_a_cookie_fails(client: TestClient) -> None:
-    assert client.post("/api/auth/refresh").status_code == 401
+    assert client.post("/api/v1/auth/refresh").status_code == 401
     assert _refresh_with("made-up-token").status_code == 401
 
 
@@ -161,7 +164,7 @@ def test_reusing_an_old_refresh_token_ends_the_whole_session(
     monkeypatch.setattr(auth_router, "REUSE_GRACE", timedelta(seconds=-1))
     register(client, "ada@example.com")
     stolen = client.cookies[COOKIE]
-    assert client.post("/api/auth/refresh").status_code == 200
+    assert client.post("/api/v1/auth/refresh").status_code == 200
     current = client.cookies[COOKIE]
 
     assert _refresh_with(stolen).status_code == 401
@@ -172,7 +175,7 @@ def test_reusing_an_old_refresh_token_ends_the_whole_session(
 def test_a_refresh_token_may_be_reused_within_the_grace_period(client: TestClient) -> None:
     register(client, "ada@example.com")
     first = client.cookies[COOKIE]
-    assert client.post("/api/auth/refresh").status_code == 200
+    assert client.post("/api/v1/auth/refresh").status_code == 200
     assert _refresh_with(first).status_code == 200
 
 
@@ -183,14 +186,14 @@ def test_expired_refresh_token_is_rejected(client: TestClient, engine: Engine) -
     with Session(engine) as session:
         session.execute(update(RefreshToken).values(expires_at=utcnow() - timedelta(minutes=1)))
         session.commit()
-    assert client.post("/api/auth/refresh").status_code == 401
+    assert client.post("/api/v1/auth/refresh").status_code == 401
 
 
 def test_logout_revokes_the_session(client: TestClient) -> None:
     register(client, "ada@example.com")
     cookie = client.cookies[COOKIE]
 
-    assert client.post("/api/auth/logout").status_code == 204
+    assert client.post("/api/v1/auth/logout").status_code == 204
     assert COOKIE not in client.cookies
     assert _refresh_with(cookie).status_code == 401
 

@@ -13,10 +13,12 @@ import { BankAccountsPage } from '../features/banking/BankAccountsPage.tsx'
 import { DashboardPage } from '../features/dashboard/DashboardPage.tsx'
 import { AccountsPage } from '../features/ledger/AccountsPage.tsx'
 import { AccountTransactionsPage } from '../features/ledger/AccountTransactionsPage.tsx'
+import { DimensionsPage } from '../features/ledger/DimensionsPage.tsx'
 import { JournalEntryFormPage } from '../features/ledger/JournalEntryFormPage.tsx'
 import { JournalEntryPage } from '../features/ledger/JournalEntryPage.tsx'
 import { JournalListPage } from '../features/ledger/JournalListPage.tsx'
 import { LedgerLayout } from '../features/ledger/LedgerLayout.tsx'
+import { OpeningBalancesPage } from '../features/ledger/OpeningBalancesPage.tsx'
 import { PeriodsPage } from '../features/ledger/PeriodsPage.tsx'
 import { BillFormPage } from '../features/purchases/BillFormPage.tsx'
 import { BillListPage } from '../features/purchases/BillListPage.tsx'
@@ -48,6 +50,10 @@ import { PaymentPage } from '../features/sales/PaymentPage.tsx'
 import { SalesLayout } from '../features/sales/SalesLayout.tsx'
 import { SalesSettingsPage } from '../features/sales/SalesSettingsPage.tsx'
 import { AuditLogPage } from '../features/settings/AuditLogPage.tsx'
+import { CompaniesPage } from '../features/settings/CompaniesPage.tsx'
+import { NumberingPage } from '../features/settings/NumberingPage.tsx'
+import { SecurityPage } from '../features/settings/SecurityPage.tsx'
+import { RolesPage } from '../features/settings/RolesPage.tsx'
 import { MembersPage } from '../features/settings/MembersPage.tsx'
 import { OrganisationPage } from '../features/settings/OrganisationPage.tsx'
 import { RequireAuth, RequireRole, SignedOutOnly } from './guards.tsx'
@@ -102,6 +108,8 @@ export const router = createBrowserRouter([
               { path: 'accounts', element: <AccountsPage /> },
               { path: 'accounts/:accountId', element: <AccountTransactionsPage /> },
               { path: 'periods', element: <PeriodsPage /> },
+              { path: 'dimensions', element: <DimensionsPage /> },
+              { path: 'opening-balances', element: <OpeningBalancesPage /> },
             ],
           },
           {
@@ -232,11 +240,22 @@ export const router = createBrowserRouter([
               element: <ComingSoon title={item.label} summary={item.summary} />,
             })),
           { path: 'settings/organisation', element: <OrganisationPage /> },
+          { path: 'settings/companies', element: <CompaniesPage /> },
+          { path: 'settings/numbering', element: <NumberingPage /> },
+          { path: 'settings/security', element: <SecurityPage /> },
           {
             path: 'settings/members',
             element: (
               <RequireRole minimum="admin">
                 <MembersPage />
+              </RequireRole>
+            ),
+          },
+          {
+            path: 'settings/roles',
+            element: (
+              <RequireRole minimum="admin">
+                <RolesPage />
               </RequireRole>
             ),
           },

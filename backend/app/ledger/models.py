@@ -1,7 +1,7 @@
 """General ledger tables: accounts, financial years, periods and journal entries.
 
-Every table here is tenant-scoped, and every link between them is a composite foreign key
-on (tenant_id, id), so a row can never point at another organisation's data.
+Every table belongs to one company of a tenant, and every link is a composite foreign
+key on (tenant_id, id), so a row can never point at another organisation's data.
 """
 
 import enum
@@ -33,7 +33,7 @@ from app.core.db import (
     str_enum,
     utcnow_seconds,
 )
-from app.tenancy.scoping import TenantScoped, tenant_table_args
+from app.tenancy.scoping import CompanyScoped, company_table_args
 
 
 class AccountType(enum.StrEnum):
@@ -57,7 +57,7 @@ class CashFlowSection(enum.StrEnum):
     FINANCING = "financing"  # money from and to owners and lenders
 
 
-class Account(IdMixin, TenantScoped, TimestampMixin, Base):
+class Account(IdMixin, CompanyScoped, TimestampMixin, Base):
     """One account in a tenant's chart of accounts.
 
     The parent link is a composite foreign key on (tenant_id, parent_id), so an account
@@ -65,8 +65,8 @@ class Account(IdMixin, TenantScoped, TimestampMixin, Base):
     """
 
     __tablename__ = "accounts"
-    __table_args__ = tenant_table_args(
-        UniqueConstraint("tenant_id", "code"),
+    __table_args__ = company_table_args(
+        UniqueConstraint("tenant_id", "company_id", "code"),
         ForeignKeyConstraint(
             ["tenant_id", "parent_id"],
             ["accounts.tenant_id", "accounts.id"],
@@ -83,11 +83,33 @@ class Account(IdMixin, TenantScoped, TimestampMixin, Base):
     cash_flow: Mapped[CashFlowSection | None] = mapped_column(str_enum(CashFlowSection))
 
 
-class FiscalYear(IdMixin, TenantScoped, TimestampMixin, Base):
+class Branch(IdMixin, CompanyScoped, TimestampMixin, Base):
+    """A place the company trades from. Entries can be tagged with one, for reports."""
+
+    __tablename__ = "branches"
+    __table_args__ = company_table_args(UniqueConstraint("tenant_id", "company_id", "code"))
+
+    code: Mapped[str] = mapped_column(String(20))
+    name: Mapped[str] = mapped_column(String(100))
+    is_active: Mapped[bool] = mapped_column(default=True)
+
+
+class Department(IdMixin, CompanyScoped, TimestampMixin, Base):
+    """A part of the company that costs and income are followed for: a cost centre."""
+
+    __tablename__ = "departments"
+    __table_args__ = company_table_args(UniqueConstraint("tenant_id", "company_id", "code"))
+
+    code: Mapped[str] = mapped_column(String(20))
+    name: Mapped[str] = mapped_column(String(100))
+    is_active: Mapped[bool] = mapped_column(default=True)
+
+
+class FiscalYear(IdMixin, CompanyScoped, TimestampMixin, Base):
     """A financial year of twelve monthly periods."""
 
     __tablename__ = "fiscal_years"
-    __table_args__ = tenant_table_args(UniqueConstraint("tenant_id", "start_date"))
+    __table_args__ = company_table_args(UniqueConstraint("tenant_id", "company_id", "start_date"))
 
     name: Mapped[str] = mapped_column(String(50))
     start_date: Mapped[date] = mapped_column(Date)
@@ -102,12 +124,12 @@ class PeriodStatus(enum.StrEnum):
     LOCKED = "locked"  # no posting, for good
 
 
-class Period(IdMixin, TenantScoped, TimestampMixin, Base):
+class Period(IdMixin, CompanyScoped, TimestampMixin, Base):
     """One month of a financial year. Entries can only be posted into an open period."""
 
     __tablename__ = "periods"
-    __table_args__ = tenant_table_args(
-        UniqueConstraint("tenant_id", "start_date"),
+    __table_args__ = company_table_args(
+        UniqueConstraint("tenant_id", "company_id", "start_date"),
         ForeignKeyConstraint(
             ["tenant_id", "fiscal_year_id"],
             ["fiscal_years.tenant_id", "fiscal_years.id"],
@@ -127,7 +149,7 @@ class EntryStatus(enum.StrEnum):
     POSTED = "posted"
 
 
-class JournalEntry(IdMixin, TenantScoped, Base):
+class JournalEntry(IdMixin, CompanyScoped, Base):
     """A journal entry: a set of debit and credit lines that add up to the same amount.
 
     A draft can be edited and deleted. Once posted, the entry and its lines can never be
@@ -136,10 +158,10 @@ class JournalEntry(IdMixin, TenantScoped, Base):
     """
 
     __tablename__ = "journal_entries"
-    __table_args__ = tenant_table_args(
+    __table_args__ = company_table_args(
         # Posted entries are numbered 1, 2, 3... per organisation, with no gaps.
-        UniqueConstraint("tenant_id", "number"),
-        UniqueConstraint("tenant_id", "idempotency_key"),
+        UniqueConstraint("tenant_id", "company_id", "number"),
+        UniqueConstraint("tenant_id", "company_id", "idempotency_key"),
         # An entry can be reversed only once.
         UniqueConstraint("tenant_id", "reverses_id"),
         ForeignKeyConstraint(
@@ -194,11 +216,11 @@ class JournalEntry(IdMixin, TenantScoped, Base):
     )
 
 
-class JournalLine(IdMixin, TenantScoped, Base):
+class JournalLine(IdMixin, CompanyScoped, Base):
     """One debit or credit to one account. Exactly one of the two amounts is above zero."""
 
     __tablename__ = "journal_lines"
-    __table_args__ = tenant_table_args(
+    __table_args__ = company_table_args(
         UniqueConstraint("tenant_id", "entry_id", "line_no"),
         ForeignKeyConstraint(
             ["tenant_id", "entry_id"],
@@ -207,6 +229,14 @@ class JournalLine(IdMixin, TenantScoped, Base):
         ),
         ForeignKeyConstraint(
             ["tenant_id", "account_id"], ["accounts.tenant_id", "accounts.id"], ondelete="RESTRICT"
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "branch_id"], ["branches.tenant_id", "branches.id"], ondelete="RESTRICT"
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "department_id"],
+            ["departments.tenant_id", "departments.id"],
+            ondelete="RESTRICT",
         ),
         CheckConstraint(
             "(debit > 0 AND credit = 0) OR (debit = 0 AND credit > 0)", name="one_sided"
@@ -224,6 +254,9 @@ class JournalLine(IdMixin, TenantScoped, Base):
     # `debit` and `credit` always hold the organisation's currency, which reports add up.
     foreign_debit: Mapped[Money] = mapped_column(default=Decimal(0))
     foreign_credit: Mapped[Money] = mapped_column(default=Decimal(0))
+    # Optional tags, for reports by branch and by department.
+    branch_id: Mapped[int | None] = mapped_column(BigId)
+    department_id: Mapped[int | None] = mapped_column(BigId)
 
     entry: Mapped[JournalEntry] = relationship(
         primaryjoin="JournalLine.entry_id == JournalEntry.id",
@@ -232,7 +265,7 @@ class JournalLine(IdMixin, TenantScoped, Base):
     )
 
 
-class DocumentSequence(IdMixin, TenantScoped, Base):
+class DocumentSequence(IdMixin, CompanyScoped, Base):
     """The next number for one kind of document in one organisation.
 
     The row is locked while a number is taken and the number is used in the same
@@ -240,7 +273,7 @@ class DocumentSequence(IdMixin, TenantScoped, Base):
     """
 
     __tablename__ = "document_sequences"
-    __table_args__ = tenant_table_args(UniqueConstraint("tenant_id", "name"))
+    __table_args__ = company_table_args(UniqueConstraint("tenant_id", "company_id", "name"))
 
     name: Mapped[str] = mapped_column(String(50))
     next_number: Mapped[int] = mapped_column(BigId, default=1)

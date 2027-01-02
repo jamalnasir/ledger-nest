@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Annotated, Self
 
 from pydantic import (
@@ -34,9 +35,57 @@ class RegisterIn(BaseModel):
         return self
 
 
+Password = Annotated[str, Field(min_length=1, max_length=128)]
+# A code from an authenticator app, or a recovery code.
+TwoFactorCode = Annotated[str, Field(min_length=6, max_length=20)]
+
+
 class LoginIn(BaseModel):
     email: EmailStr
-    password: Annotated[str, Field(min_length=1, max_length=128)]
+    password: Password
+    # Needed only for an account with two-factor sign-in.
+    code: TwoFactorCode | None = None
+
+
+class PasswordIn(BaseModel):
+    password: Password
+
+
+class TwoFactorCodeIn(BaseModel):
+    code: TwoFactorCode
+
+
+class TwoFactorStatusOut(BaseModel):
+    enabled: bool
+    recovery_codes_left: int
+
+
+class TwoFactorSetupOut(BaseModel):
+    # Shown once, for the authenticator app: as a QR code and to type in.
+    secret: str
+    otpauth_uri: str
+
+
+class RecoveryCodesOut(BaseModel):
+    # Shown once. Each works one time, in place of a code from the app.
+    recovery_codes: list[str]
+
+
+class SessionOut(BaseModel):
+    id: str
+    started_at: datetime
+    last_used_at: datetime
+    ip_address: str | None
+    user_agent: str | None
+    # The session this request came from.
+    current: bool
+
+
+class LoginEventOut(BaseModel):
+    action: str
+    at: datetime
+    ip_address: str | None
+    user_agent: str | None
 
 
 class UserOut(BaseModel):
@@ -46,6 +95,7 @@ class UserOut(BaseModel):
     email: str
     full_name: str
     email_verified: bool
+    two_factor_enabled: bool = False
 
 
 class EmailIn(BaseModel):

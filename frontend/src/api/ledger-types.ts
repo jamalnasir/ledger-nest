@@ -21,6 +21,31 @@ export interface LedgerAccount {
 
 export type CashFlowSection = 'operating' | 'investing' | 'financing'
 
+/** A branch or a department: an optional tag on entries, for reports. */
+export interface Tag {
+  id: number
+  code: string
+  name: string
+  is_active: boolean
+}
+
+/** How one kind of document is numbered in a company. */
+export interface Numbering {
+  name: string
+  label: string
+  prefix: string
+  padding: number
+  next_number: number
+  example: string
+}
+
+/** The entry that holds the opening balances, if they have been entered. */
+export interface OpeningBalances {
+  entry_id: number | null
+  entry_number: number | null
+  as_of: string | null
+}
+
 export type PeriodStatus = 'open' | 'closed' | 'locked'
 
 export interface Period {
@@ -57,6 +82,8 @@ export interface JournalLine {
   /** In the entry's own currency; zero unless the entry is in a foreign currency. */
   foreign_debit: string
   foreign_credit: string
+  branch_id: number | null
+  department_id: number | null
 }
 
 export interface JournalEntrySummary {

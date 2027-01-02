@@ -5,7 +5,7 @@ import { Link } from 'react-router'
 
 import { apiFetch } from '../../api/client.ts'
 import type { BankAccount, Reconciliation, ReconciliationReport } from '../../api/banking-types.ts'
-import { roleAtLeast } from '../../api/types.ts'
+import { can } from '../../api/types.ts'
 import { FormError } from '../../components/FormError.tsx'
 import { formatDate, todayIso } from '../../utils/dates.ts'
 import { formatMoney } from '../../utils/money.ts'
@@ -20,8 +20,8 @@ export function ReconcilePanel({ bank }: { bank: BankAccount }) {
   const organisation = useOrganisation()
   const key = useBankingKey()
   const refresh = useRefreshBanking()
-  const canFinish = roleAtLeast(organisation.role, 'accountant')
-  const isAdmin = roleAtLeast(organisation.role, 'admin')
+  const canFinish = can(organisation, 'banking', 'post')
+  const isAdmin = can(organisation, 'banking', 'admin')
   const [statementDate, setStatementDate] = useState(todayIso)
   const [closing, setClosing] = useState('')
   const money = (value: string) => formatMoney(value, organisation.base_currency)

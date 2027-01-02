@@ -22,13 +22,19 @@ import { apiFetch } from '../../api/client.ts'
 import type { LedgerAccount } from '../../api/ledger-types.ts'
 import type { Bill, BillKind, Vendor } from '../../api/purchases-types.ts'
 import type { TaxRate } from '../../api/sales-types.ts'
-import { roleAtLeast } from '../../api/types.ts'
+import { can } from '../../api/types.ts'
 import { FormError } from '../../components/FormError.tsx'
 import { todayIso } from '../../utils/dates.ts'
 import { currencyPlaces, fromUnits, isAmount, multiplyUnits, toUnits } from '../../utils/decimal.ts'
 import { formatMoney } from '../../utils/money.ts'
 import { useOrganisation } from '../auth/auth-context.ts'
-import { postableAccounts, useAccounts } from '../ledger/ledger-api.ts'
+import {
+  postableAccounts,
+  tagOptions,
+  useAccounts,
+  useBranches,
+  useDepartments,
+} from '../ledger/ledger-api.ts'
 import {
   kindName,
   useVendors,
@@ -58,6 +64,8 @@ const schema = z
     due_date: z.string(),
     reference: z.string().trim().max(100),
     notes: z.string().trim().max(1000),
+    branch_id: z.string(),
+    department_id: z.string(),
     lines: z.array(lineSchema).min(1),
   })
   .refine((values) => !values.due_date || values.due_date >= values.bill_date, {
@@ -128,7 +136,7 @@ function BillForm({ kind, accounts, vendors, taxRates, bill }: FormProps) {
   const organisation = useOrganisation()
   const navigate = useNavigate()
   const refresh = useRefreshPurchases()
-  const canPost = roleAtLeast(organisation.role, 'accountant')
+  const canPost = can(organisation, 'purchases', 'post')
   const places = currencyPlaces(organisation.base_currency)
   const money = (units: bigint) => formatMoney(fromUnits(units), organisation.base_currency)
 
@@ -158,6 +166,8 @@ function BillForm({ kind, accounts, vendors, taxRates, bill }: FormProps) {
           due_date: bill.due_date,
           reference: bill.reference ?? '',
           notes: bill.notes ?? '',
+          branch_id: bill.branch_id === null ? '' : String(bill.branch_id),
+          department_id: bill.department_id === null ? '' : String(bill.department_id),
           lines: bill.lines.map((line) => ({
             description: line.description,
             quantity: shown(line.quantity).replace(/\.00$/, ''),
@@ -172,6 +182,8 @@ function BillForm({ kind, accounts, vendors, taxRates, bill }: FormProps) {
           due_date: '',
           reference: '',
           notes: '',
+          branch_id: '',
+          department_id: '',
           lines: [blankLine],
         },
   })
@@ -179,6 +191,10 @@ function BillForm({ kind, accounts, vendors, taxRates, bill }: FormProps) {
   const watched = useWatch({ control: form.control, name: 'lines' })
   const vendorId = useWatch({ control: form.control, name: 'vendor_id' })
   const vendor = vendors.find((c) => String(c.id) === vendorId)
+  // Shown only for a company that has branches or departments.
+  const branches = useBranches().data ?? []
+  const departments = useDepartments().data ?? []
+  const [branchId, departmentId] = useWatch({ control: form.control, name: ['branch_id', 'department_id'] })
 
   // A preview: the server works the amounts out again when the bill is saved.
   const rateOf = (id: string) => taxRates.find((rate) => String(rate.id) === id)?.rate ?? '0'
@@ -197,6 +213,8 @@ function BillForm({ kind, accounts, vendors, taxRates, bill }: FormProps) {
         due_date: kind === 'bill' ? values.due_date || null : null,
         reference: values.reference || null,
         notes: values.notes || null,
+        branch_id: values.branch_id ? Number(values.branch_id) : null,
+        department_id: values.department_id ? Number(values.department_id) : null,
         lines: values.lines.map((line) => ({
           description: line.description,
           quantity: line.quantity,
@@ -284,6 +302,20 @@ function BillForm({ kind, accounts, vendors, taxRates, bill }: FormProps) {
             error={errors.reference?.message}
             {...form.register('reference')}
           />
+          {branches.length > 0 && (
+            <NativeSelect
+              label="Branch"
+              data={tagOptions(branches, branchId, 'None')}
+              {...form.register('branch_id')}
+            />
+          )}
+          {departments.length > 0 && (
+            <NativeSelect
+              label="Department"
+              data={tagOptions(departments, departmentId, 'None')}
+              {...form.register('department_id')}
+            />
+          )}
         </Group>
 
         <Table.ScrollContainer minWidth={720}>

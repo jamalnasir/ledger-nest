@@ -1,7 +1,7 @@
 from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, Depends, Query, status
 
 from app.audit.service import RequestInfo, RequestInfoDep
 from app.banking import accounts, reconciliation, statements
@@ -22,19 +22,26 @@ from app.banking.schemas import (
 )
 from app.core.db import utcnow
 from app.ledger.common import Actor
-from app.tenancy.deps import (
-    AccountantAccess,
-    AdminAccess,
-    ClerkAccess,
-    TenantAccess,
-    TenantAccessDep,
-)
+from app.tenancy.deps import TenantAccess, require_level
+from app.tenancy.models import Level
 
 router = APIRouter(prefix="/banking", tags=["banking"])
 
+# What a member needs in this module: to read, to prepare records, to post, to administer.
+TenantAccessDep = Annotated[TenantAccess, Depends(require_level("banking", Level.VIEW))]
+ClerkAccess = Annotated[TenantAccess, Depends(require_level("banking", Level.DRAFT))]
+AccountantAccess = Annotated[TenantAccess, Depends(require_level("banking", Level.POST))]
+AdminAccess = Annotated[TenantAccess, Depends(require_level("banking", Level.ADMIN))]
+
 
 def _actor(access: TenantAccess, info: RequestInfo) -> Actor:
-    return Actor(tenant_id=access.tenant.id, user_id=access.user.id, info=info)
+    return Actor(
+        tenant_id=access.tenant.id,
+        company_id=access.company.id,
+        user_id=access.user.id,
+        info=info,
+        post_limit=access.post_limit,
+    )
 
 
 # --- Bank accounts -------------------------------------------------------------------

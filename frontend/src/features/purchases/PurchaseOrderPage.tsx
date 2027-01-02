@@ -5,7 +5,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { apiFetch } from '../../api/client.ts'
 import type { PurchaseOrder } from '../../api/purchase-order-types.ts'
 import type { Bill } from '../../api/purchases-types.ts'
-import { roleAtLeast } from '../../api/types.ts'
+import { can } from '../../api/types.ts'
 import { FormError } from '../../components/FormError.tsx'
 import { ReportActions } from '../../components/ReportActions.tsx'
 import { formatDate } from '../../utils/dates.ts'
@@ -25,8 +25,8 @@ export function PurchaseOrderPage() {
   const refresh = useRefreshPurchases()
   const accounts = useAccounts()
   const path = `/purchases/orders/${orderId}`
-  const isClerk = roleAtLeast(organisation.role, 'clerk')
-  const isAccountant = roleAtLeast(organisation.role, 'accountant')
+  const isClerk = can(organisation, 'purchases', 'draft')
+  const isAccountant = can(organisation, 'purchases', 'post')
 
   const order = useQuery({
     queryKey: key('order', orderId),

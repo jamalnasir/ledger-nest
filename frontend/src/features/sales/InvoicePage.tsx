@@ -19,7 +19,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 
 import { apiDownload, apiFetch } from '../../api/client.ts'
 import type { Invoice } from '../../api/sales-types.ts'
-import { roleAtLeast } from '../../api/types.ts'
+import { can } from '../../api/types.ts'
 import { FormError } from '../../components/FormError.tsx'
 import { formatDate } from '../../utils/dates.ts'
 import { fromUnits, toUnits } from '../../utils/decimal.ts'
@@ -46,8 +46,8 @@ export function InvoicePage() {
   const refresh = useRefreshSales()
   const accounts = useAccounts()
   const path = `/sales/invoices/${invoiceId}`
-  const isClerk = roleAtLeast(organisation.role, 'clerk')
-  const isAccountant = roleAtLeast(organisation.role, 'accountant')
+  const isClerk = can(organisation, 'sales', 'draft')
+  const isAccountant = can(organisation, 'sales', 'post')
   const [dialog, setDialog] = useState<'void' | 'delete' | 'send' | null>(null)
 
   const invoice = useQuery({

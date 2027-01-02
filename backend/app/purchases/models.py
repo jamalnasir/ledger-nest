@@ -1,6 +1,7 @@
 """Purchases tables: vendors, bills and payments made.
 
-Every table is tenant-scoped and every link is a composite foreign key on (tenant_id, id),
+Every table belongs to one company of a tenant, and every link is a composite foreign
+key on (tenant_id, id),
 the same as in the general ledger. Tax on bill lines uses the tax rates of the sales module.
 """
 
@@ -30,7 +31,7 @@ from app.core.db import (
     str_enum,
     utcnow_seconds,
 )
-from app.tenancy.scoping import TenantScoped, tenant_table_args
+from app.tenancy.scoping import CompanyScoped, company_table_args
 
 
 def _account_key(column: str) -> ForeignKeyConstraint:
@@ -39,9 +40,9 @@ def _account_key(column: str) -> ForeignKeyConstraint:
     )
 
 
-class Vendor(IdMixin, TenantScoped, TimestampMixin, Base):
+class Vendor(IdMixin, CompanyScoped, TimestampMixin, Base):
     __tablename__ = "vendors"
-    __table_args__ = tenant_table_args(UniqueConstraint("tenant_id", "name"))
+    __table_args__ = company_table_args(UniqueConstraint("tenant_id", "company_id", "name"))
 
     name: Mapped[str] = mapped_column(String(200))
     email: Mapped[str | None] = mapped_column(String(255))
@@ -53,12 +54,12 @@ class Vendor(IdMixin, TenantScoped, TimestampMixin, Base):
     is_active: Mapped[bool] = mapped_column(default=True)
 
 
-class PurchaseSettings(IdMixin, TenantScoped, TimestampMixin, Base):
+class PurchaseSettings(IdMixin, CompanyScoped, TimestampMixin, Base):
     """One row per organisation: the account that holds what is owed to vendors."""
 
     __tablename__ = "purchase_settings"
-    __table_args__ = tenant_table_args(
-        UniqueConstraint("tenant_id"), _account_key("payable_account_id")
+    __table_args__ = company_table_args(
+        UniqueConstraint("tenant_id", "company_id"), _account_key("payable_account_id")
     )
 
     payable_account_id: Mapped[int] = mapped_column(BigId)
@@ -75,7 +76,7 @@ class BillKind(enum.StrEnum):
     VENDOR_CREDIT = "vendor_credit"  # the vendor owes us: a return, a discount, a correction
 
 
-class Bill(IdMixin, TenantScoped, Base):
+class Bill(IdMixin, CompanyScoped, Base):
     """A bill from a vendor, or a vendor credit, which is a bill the other way round.
 
     A draft can be edited and deleted. Posting gives it the next number of its kind and
@@ -85,9 +86,9 @@ class Bill(IdMixin, TenantScoped, Base):
     """
 
     __tablename__ = "bills"
-    __table_args__ = tenant_table_args(
+    __table_args__ = company_table_args(
         # Bills and vendor credits are numbered separately.
-        UniqueConstraint("tenant_id", "kind", "number"),
+        UniqueConstraint("tenant_id", "company_id", "kind", "number"),
         ForeignKeyConstraint(
             ["tenant_id", "vendor_id"], ["vendors.tenant_id", "vendors.id"], ondelete="RESTRICT"
         ),
@@ -97,6 +98,14 @@ class Bill(IdMixin, TenantScoped, Base):
             ondelete="RESTRICT",
         ),
         _account_key("payable_account_id"),
+        ForeignKeyConstraint(
+            ["tenant_id", "branch_id"], ["branches.tenant_id", "branches.id"], ondelete="RESTRICT"
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "department_id"],
+            ["departments.tenant_id", "departments.id"],
+            ondelete="RESTRICT",
+        ),
         Index("ix_bills_tenant_id_vendor_id", "tenant_id", "vendor_id"),
         Index("ix_bills_tenant_id_bill_date", "tenant_id", "bill_date", "id"),
     )
@@ -111,6 +120,9 @@ class Bill(IdMixin, TenantScoped, Base):
     # The vendor's own invoice number. A vendor's number can be posted only once.
     reference: Mapped[str | None] = mapped_column(String(100))
     notes: Mapped[str | None] = mapped_column(String(1000))
+    # Optional tags, copied to every line of the journal entry when it is posted.
+    branch_id: Mapped[int | None] = mapped_column(BigId)
+    department_id: Mapped[int | None] = mapped_column(BigId)
     subtotal: Mapped[Money] = mapped_column(default=Decimal(0))
     tax_total: Mapped[Money] = mapped_column(default=Decimal(0))
     total: Mapped[Money] = mapped_column(default=Decimal(0))
@@ -131,11 +143,11 @@ class Bill(IdMixin, TenantScoped, Base):
     )
 
 
-class BillLine(IdMixin, TenantScoped, Base):
+class BillLine(IdMixin, CompanyScoped, Base):
     """One line of a bill. `amount` is quantity times unit price, before tax."""
 
     __tablename__ = "bill_lines"
-    __table_args__ = tenant_table_args(
+    __table_args__ = company_table_args(
         UniqueConstraint("tenant_id", "bill_id", "line_no"),
         ForeignKeyConstraint(
             ["tenant_id", "bill_id"], ["bills.tenant_id", "bills.id"], ondelete="CASCADE"
@@ -167,7 +179,7 @@ class PaymentStatus(enum.StrEnum):
     VOID = "void"
 
 
-class VendorPayment(IdMixin, TenantScoped, Base):
+class VendorPayment(IdMixin, CompanyScoped, Base):
     """Money paid to a vendor, shared out over their bills.
 
     Whatever is not shared out stays with the vendor as credit (a prepayment), and can be
@@ -177,9 +189,9 @@ class VendorPayment(IdMixin, TenantScoped, Base):
     """
 
     __tablename__ = "vendor_payments"
-    __table_args__ = tenant_table_args(
-        UniqueConstraint("tenant_id", "number"),
-        UniqueConstraint("tenant_id", "idempotency_key"),
+    __table_args__ = company_table_args(
+        UniqueConstraint("tenant_id", "company_id", "number"),
+        UniqueConstraint("tenant_id", "company_id", "idempotency_key"),
         ForeignKeyConstraint(
             ["tenant_id", "vendor_id"], ["vendors.tenant_id", "vendors.id"], ondelete="RESTRICT"
         ),
@@ -221,11 +233,11 @@ class VendorPayment(IdMixin, TenantScoped, Base):
     )
 
 
-class BillAllocation(IdMixin, TenantScoped, Base):
+class BillAllocation(IdMixin, CompanyScoped, Base):
     """The part of a payment that pays one bill."""
 
     __tablename__ = "bill_allocations"
-    __table_args__ = tenant_table_args(
+    __table_args__ = company_table_args(
         UniqueConstraint("tenant_id", "payment_id", "bill_id"),
         ForeignKeyConstraint(
             ["tenant_id", "payment_id"],
@@ -247,11 +259,11 @@ class BillAllocation(IdMixin, TenantScoped, Base):
     allocated_on: Mapped[date] = mapped_column(Date)
 
 
-class CreditAllocation(IdMixin, TenantScoped, Base):
+class CreditAllocation(IdMixin, CompanyScoped, Base):
     """The part of a vendor credit that settles one bill."""
 
     __tablename__ = "vendor_credit_allocations"
-    __table_args__ = tenant_table_args(
+    __table_args__ = company_table_args(
         UniqueConstraint("tenant_id", "vendor_credit_id", "bill_id"),
         ForeignKeyConstraint(
             ["tenant_id", "vendor_credit_id"], ["bills.tenant_id", "bills.id"], ondelete="RESTRICT"
@@ -275,7 +287,7 @@ class OrderStatus(enum.StrEnum):
     CANCELLED = "cancelled"
 
 
-class PurchaseOrder(IdMixin, TenantScoped, Base):
+class PurchaseOrder(IdMixin, CompanyScoped, Base):
     """An order placed with a vendor. It posts nothing to the ledger.
 
     A draft can be edited and deleted. Approving gives it the next order number. When the
@@ -283,8 +295,8 @@ class PurchaseOrder(IdMixin, TenantScoped, Base):
     """
 
     __tablename__ = "purchase_orders"
-    __table_args__ = tenant_table_args(
-        UniqueConstraint("tenant_id", "number"),
+    __table_args__ = company_table_args(
+        UniqueConstraint("tenant_id", "company_id", "number"),
         ForeignKeyConstraint(
             ["tenant_id", "vendor_id"], ["vendors.tenant_id", "vendors.id"], ondelete="RESTRICT"
         ),
@@ -318,9 +330,9 @@ class PurchaseOrder(IdMixin, TenantScoped, Base):
     )
 
 
-class PurchaseOrderLine(IdMixin, TenantScoped, Base):
+class PurchaseOrderLine(IdMixin, CompanyScoped, Base):
     __tablename__ = "purchase_order_lines"
-    __table_args__ = tenant_table_args(
+    __table_args__ = company_table_args(
         UniqueConstraint("tenant_id", "order_id", "line_no"),
         ForeignKeyConstraint(
             ["tenant_id", "order_id"],

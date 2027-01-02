@@ -7,9 +7,9 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.db import utcnow_seconds
-from app.ledger import journals
+from app.ledger import journals, numbering
 from app.ledger.common import Actor, audit
-from app.ledger.documents import document_label, tenant_money_places
+from app.ledger.documents import tenant_money_places
 from app.purchases import bills
 from app.purchases.models import (
     Bill,
@@ -28,7 +28,7 @@ ZERO = Decimal(0)
 
 
 def order_label(order: PurchaseOrder) -> str:
-    return document_label("PO", order.number)
+    return numbering.label(ORDER_SEQUENCE, order.number, order)
 
 
 def get_order(session: Session, order_id: int, *, lock: bool = False) -> PurchaseOrder:

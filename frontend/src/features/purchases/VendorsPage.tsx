@@ -21,7 +21,7 @@ import { z } from 'zod'
 
 import { apiFetch } from '../../api/client.ts'
 import type { Vendor } from '../../api/purchases-types.ts'
-import { roleAtLeast } from '../../api/types.ts'
+import { can } from '../../api/types.ts'
 import { FormError } from '../../components/FormError.tsx'
 import { formatMoney } from '../../utils/money.ts'
 import { useOrganisation } from '../auth/auth-context.ts'
@@ -44,7 +44,7 @@ type FormValues = z.infer<typeof schema>
 
 export function VendorsPage() {
   const organisation = useOrganisation()
-  const canEdit = roleAtLeast(organisation.role, 'clerk')
+  const canEdit = can(organisation, 'purchases', 'draft')
   const vendors = useVendors()
   const refresh = useRefreshPurchases()
   // `null`: closed. `'new'`: adding. Otherwise the vendor being edited.

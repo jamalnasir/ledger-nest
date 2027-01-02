@@ -21,7 +21,7 @@ import { z } from 'zod'
 
 import { apiFetch } from '../../api/client.ts'
 import { ACCOUNT_TYPES, type LedgerAccount } from '../../api/ledger-types.ts'
-import { roleAtLeast } from '../../api/types.ts'
+import { can } from '../../api/types.ts'
 import { FormError } from '../../components/FormError.tsx'
 import { useOrganisation } from '../auth/auth-context.ts'
 import { useAccounts, useLedgerKey } from './ledger-api.ts'
@@ -60,7 +60,7 @@ export function AccountsPage() {
   const organisation = useOrganisation()
   const queryClient = useQueryClient()
   const key = useLedgerKey()
-  const canEdit = roleAtLeast(organisation.role, 'accountant')
+  const canEdit = can(organisation, 'ledger', 'post')
   const accounts = useAccounts()
   // `null`: closed. `'new'`: adding. Otherwise the account being edited.
   const [editing, setEditing] = useState<LedgerAccount | 'new' | null>(null)

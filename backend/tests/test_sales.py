@@ -14,13 +14,13 @@ from tests.helpers import Account, register
 from tests.test_ledger import ENTRIES, _codes, _member, _period_id
 
 YEAR = utcnow().year
-CUSTOMERS = "/api/sales/customers"
-TAX_RATES = "/api/sales/tax-rates"
-SETTINGS = "/api/sales/settings"
-INVOICES = "/api/sales/invoices"
-PAYMENTS = "/api/sales/payments"
-AGED = "/api/sales/aged-receivables"
-TRIAL_BALANCE = "/api/ledger/trial-balance"
+CUSTOMERS = "/api/v1/sales/customers"
+TAX_RATES = "/api/v1/sales/tax-rates"
+SETTINGS = "/api/v1/sales/settings"
+INVOICES = "/api/v1/sales/invoices"
+PAYMENTS = "/api/v1/sales/payments"
+AGED = "/api/v1/sales/aged-receivables"
+TRIAL_BALANCE = "/api/v1/ledger/trial-balance"
 MARCH_10 = f"{YEAR}-03-10"
 
 
@@ -306,7 +306,7 @@ def test_an_invoice_that_cannot_be_posted_keeps_its_number_free(client: TestClie
     ada = register(client, "ada@example.com")
     customer_id = _customer(client, ada)
     closed = client.post(
-        f"/api/ledger/periods/{_period_id(client, ada, 2)}/close", headers=ada.headers
+        f"/api/v1/ledger/periods/{_period_id(client, ada, 2)}/close", headers=ada.headers
     )
     assert closed.status_code == 200
 

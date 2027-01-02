@@ -2,11 +2,14 @@ import type { TokenResponse } from './types.ts'
 
 export class ApiError extends Error {
   readonly status: number
+  /** A word for the kind of failure, where the API gives one. */
+  readonly code: string | null
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code: string | null = null) {
     super(message)
     this.name = 'ApiError'
     this.status = status
+    this.code = code
   }
 }
 
@@ -14,6 +17,7 @@ export class ApiError extends Error {
 // from storage. After a reload it is restored from the httpOnly refresh cookie.
 let accessToken: string | null = null
 let activeOrganisationId: number | null = null
+let activeCompanyId: number | null = null
 let refreshInFlight: Promise<TokenResponse | null> | null = null
 const signedOutListeners = new Set<() => void>()
 
@@ -23,6 +27,11 @@ export function setAccessToken(token: string | null): void {
 
 export function setActiveOrganisationId(id: number | null): void {
   activeOrganisationId = id
+}
+
+/** The company of the active organisation that requests work in. */
+export function setActiveCompanyId(id: number | null): void {
+  activeCompanyId = id
 }
 
 /** Called when the session can no longer be refreshed. Returns an unsubscribe function. */
@@ -46,7 +55,11 @@ async function errorFrom(response: Response): Promise<ApiError> {
       }
     }
   }
-  return new ApiError(response.status, message)
+  const code =
+    typeof body === 'object' && body !== null && 'code' in body && typeof body.code === 'string'
+      ? body.code
+      : null
+  return new ApiError(response.status, message, code)
 }
 
 /**
@@ -56,7 +69,7 @@ async function errorFrom(response: Response): Promise<ApiError> {
 export function refreshSession(): Promise<TokenResponse | null> {
   refreshInFlight ??= (async () => {
     try {
-      const response = await fetch('/api/auth/refresh', {
+      const response = await fetch('/api/v1/auth/refresh', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { Accept: 'application/json' },
@@ -88,7 +101,7 @@ interface ApiOptions {
   responseType?: 'json' | 'blob'
 }
 
-/** Calls the LedgerNest API under /api and returns the parsed JSON body. */
+/** Calls the LedgerNest API under /api/v1 and returns the parsed JSON body. */
 export async function apiFetch<T>(path: string, options: ApiOptions = {}): Promise<T> {
   const { method = 'GET', body, auth = true, headers: extraHeaders, responseType } = options
 
@@ -98,8 +111,9 @@ export async function apiFetch<T>(path: string, options: ApiOptions = {}): Promi
     if (auth && accessToken) headers.Authorization = `Bearer ${accessToken}`
     if (auth && activeOrganisationId !== null) {
       headers['X-Organisation-Id'] = String(activeOrganisationId)
+      if (activeCompanyId !== null) headers['X-Company-Id'] = String(activeCompanyId)
     }
-    return fetch(`/api${path}`, {
+    return fetch(`/api/v1${path}`, {
       method,
       headers,
       credentials: 'same-origin',

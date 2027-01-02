@@ -29,7 +29,7 @@ describe('apiFetch', () => {
     await apiFetch('/organisations/current')
 
     const [url, init] = fetchMock.mock.calls[0]
-    expect(url).toBe('/api/organisations/current')
+    expect(url).toBe('/api/v1/organisations/current')
     expect(init?.headers).toMatchObject({
       Authorization: 'Bearer old-token',
       'X-Organisation-Id': '7',
@@ -45,9 +45,9 @@ describe('apiFetch', () => {
     await expect(apiFetch('/organisations/current')).resolves.toEqual({ name: 'Acme' })
 
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
-      '/api/organisations/current',
-      '/api/auth/refresh',
-      '/api/organisations/current',
+      '/api/v1/organisations/current',
+      '/api/v1/auth/refresh',
+      '/api/v1/organisations/current',
     ])
     expect(fetchMock.mock.calls[2][1]?.headers).toMatchObject({
       Authorization: 'Bearer new-token',
@@ -58,7 +58,7 @@ describe('apiFetch', () => {
     let refreshCalls = 0
     let signedIn = false
     fetchMock.mockImplementation(async (url) => {
-      if (url === '/api/auth/refresh') {
+      if (url === '/api/v1/auth/refresh') {
         refreshCalls += 1
         signedIn = true
         return json(200, { access_token: 'new-token', expires_in: 900, user: {} })

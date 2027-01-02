@@ -1,19 +1,32 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, Depends, Query, status
 
 from app.audit.service import RequestInfo, RequestInfoDep
 from app.ledger.common import Actor
 from app.purchases import bills, orders
 from app.purchases.order_schemas import OrderIn, OrderOut, OrderPageOut
 from app.purchases.schemas import BillOut
-from app.tenancy.deps import AccountantAccess, ClerkAccess, TenantAccess, TenantAccessDep
+from app.tenancy.deps import TenantAccess, require_level
+from app.tenancy.models import Level
 
 router = APIRouter(prefix="/purchases/orders", tags=["purchases"])
 
+# What a member needs in this module: to read, to prepare records, to post, to administer.
+TenantAccessDep = Annotated[TenantAccess, Depends(require_level("purchases", Level.VIEW))]
+ClerkAccess = Annotated[TenantAccess, Depends(require_level("purchases", Level.DRAFT))]
+AccountantAccess = Annotated[TenantAccess, Depends(require_level("purchases", Level.POST))]
+AdminAccess = Annotated[TenantAccess, Depends(require_level("purchases", Level.ADMIN))]
+
 
 def _actor(access: TenantAccess, info: RequestInfo) -> Actor:
-    return Actor(tenant_id=access.tenant.id, user_id=access.user.id, info=info)
+    return Actor(
+        tenant_id=access.tenant.id,
+        company_id=access.company.id,
+        user_id=access.user.id,
+        info=info,
+        post_limit=access.post_limit,
+    )
 
 
 @router.get("", response_model=OrderPageOut)

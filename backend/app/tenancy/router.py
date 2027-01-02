@@ -2,22 +2,34 @@ from datetime import UTC
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, status
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.audit.models import AuditLog
-from app.audit.service import RequestInfoDep, record_audit
+from app.audit.service import RequestInfo, RequestInfoDep, record_audit
 from app.auth.deps import CurrentUser
 from app.auth.links import send_quietly
 from app.auth.models import User
 from app.core.config import get_settings
 from app.core.db import SessionDep
-from app.tenancy import invitations
-from app.tenancy.deps import AdminAccess, TenantAccess, TenantAccessDep
-from app.tenancy.models import Invitation, Membership, Role
+from app.ledger.models import JournalEntry
+from app.tenancy import companies, invitations
+from app.tenancy.context import company_context
+from app.tenancy.deps import AdminAccess, TenantAccess, TenantAccessDep, allowed_company_ids
+from app.tenancy.models import (
+    MODULES,
+    Company,
+    CustomRole,
+    Invitation,
+    Membership,
+    MembershipCompany,
+    Role,
+)
 from app.tenancy.schemas import (
     AuditEntryOut,
     AuditPageOut,
+    CompanyIn,
+    CompanyOut,
     InvitationAcceptIn,
     InvitationCreatedOut,
     InvitationIn,
@@ -29,8 +41,15 @@ from app.tenancy.schemas import (
     OrganisationCreateIn,
     OrganisationOut,
     OrganisationUpdateIn,
+    RoleIn,
+    RoleOut,
 )
-from app.tenancy.service import create_organisation, list_organisations, to_organisation_out
+from app.tenancy.service import (
+    create_company,
+    create_organisation,
+    list_organisations,
+    to_organisation_out,
+)
 
 router = APIRouter(prefix="/organisations", tags=["organisations"])
 
@@ -50,12 +69,12 @@ def create(
         session, body.name, body.base_currency, owner=user, info=info
     )
     session.commit()
-    return to_organisation_out(tenant, membership.role)
+    return to_organisation_out(session, tenant, membership)
 
 
 @router.get("/current", response_model=OrganisationOut)
 def get_current(access: TenantAccessDep) -> OrganisationOut:
-    return to_organisation_out(access.tenant, access.role)
+    return to_organisation_out(access.session, access.tenant, access.membership)
 
 
 @router.patch("/current", response_model=OrganisationOut)
@@ -76,19 +95,62 @@ def update_current(
         )
         tenant.name = body.name
         access.session.commit()
-    return to_organisation_out(tenant, access.role)
+    return to_organisation_out(access.session, tenant, access.membership)
+
+
+# --- Companies -----------------------------------------------------------------------
+
+
+@router.get("/current/companies", response_model=list[CompanyOut])
+def list_companies(access: TenantAccessDep) -> list[CompanyOut]:
+    """Every company of the organisation, including those no longer in use."""
+    return [companies.to_company_out(c) for c in companies.list_companies(access.session)]
+
+
+@router.post("/current/companies", response_model=CompanyOut, status_code=status.HTTP_201_CREATED)
+def add_company(body: CompanyIn, access: AdminAccess, info: RequestInfoDep) -> CompanyOut:
+    """Adds a company with its own books: a chart of accounts and a first financial year."""
+    company = create_company(
+        access.session, access.tenant, body, access.user.id, info, audited=True
+    )
+    access.session.commit()
+    return companies.to_company_out(company)
+
+
+@router.put("/current/companies/{company_id}", response_model=CompanyOut)
+def update_company(
+    company_id: int, body: CompanyIn, access: AdminAccess, info: RequestInfoDep
+) -> CompanyOut:
+    """Changes a company's details. Its currency is fixed once it has journal entries."""
+    session = access.session
+    company = companies.get_company(session, company_id, lock=True)
+    with company_context(session, company.id):
+        has_entries = bool(session.scalar(select(func.count(JournalEntry.id))))
+    companies.update_company(
+        session, company, body, has_entries=has_entries, actor_user_id=access.user.id, info=info
+    )
+    session.commit()
+    return companies.to_company_out(company)
 
 
 # --- Members -------------------------------------------------------------------------
 
 
-def _member_out(membership: Membership, user: User) -> MemberOut:
+def _member_out(session: Session, membership: Membership, user: User) -> MemberOut:
+    custom = (
+        None
+        if membership.custom_role_id is None
+        else session.get(CustomRole, membership.custom_role_id)
+    )
     return MemberOut(
         id=membership.id,
         user_id=user.id,
         email=user.email,
         full_name=user.full_name,
         role=membership.role,
+        custom_role_id=membership.custom_role_id,
+        custom_role_name=None if custom is None else custom.name,
+        company_ids=sorted(allowed_company_ids(session, membership.id)),
         # MySQL returns this server-set DATETIME without a zone; it is UTC.
         joined_at=membership.created_at.replace(tzinfo=UTC),
     )
@@ -141,7 +203,7 @@ def list_members(access: AdminAccess) -> list[MemberOut]:
         .where(Membership.tenant_id == access.tenant.id)
         .order_by(User.full_name, User.id)
     )
-    return [_member_out(membership, user) for membership, user in rows]
+    return [_member_out(access.session, membership, user) for membership, user in rows]
 
 
 @router.post("/current/members", response_model=MemberOut, status_code=status.HTTP_201_CREATED)
@@ -179,32 +241,170 @@ def add_member(body: MemberAddIn, access: AdminAccess, info: RequestInfoDep) -> 
         changes={"user_id": user.id, "email": user.email, "role": body.role.value},
     )
     session.commit()
-    return _member_out(membership, user)
+    return _member_out(access.session, membership, user)
+
+
+def _get_role(access: TenantAccess, role_id: int) -> CustomRole:
+    role = access.session.scalar(
+        select(CustomRole).where(CustomRole.id == role_id, CustomRole.tenant_id == access.tenant.id)
+    )
+    if role is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Role not found")
+    return role
 
 
 @router.patch("/current/members/{membership_id}", response_model=MemberOut)
-def change_member_role(
+def change_member(
     membership_id: int, body: MemberUpdateIn, access: AdminAccess, info: RequestInfoDep
 ) -> MemberOut:
+    """Changes a member's role (built-in or custom) and the companies they may work in."""
+    session = access.session
     membership, user = _get_member(access, membership_id)
-    if body.role is not membership.role:
-        _check_owner_rules(access, membership, body.role)
+    if body.role is not None and body.custom_role_id is not None:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "Give a built-in role or a custom role, not both"
+        )
+    changes: dict[str, object] = {"user_id": user.id}
+
+    # A member with a custom role is a viewer as far as running the organisation goes.
+    new_role = Role.VIEWER if body.custom_role_id is not None else body.role
+    custom = None if body.custom_role_id is None else _get_role(access, body.custom_role_id)
+    if new_role is not None and (
+        new_role is not membership.role
+        or (custom.id if custom else None) != membership.custom_role_id
+    ):
+        _check_owner_rules(access, membership, new_role)
+        old = session.get(CustomRole, membership.custom_role_id or 0)
+        changes["role"] = {
+            "from": old.name if old else membership.role.value,
+            "to": custom.name if custom else new_role.value,
+        }
+        membership.role = new_role
+        membership.custom_role_id = custom.id if custom else None
+
+    if body.company_ids is not None:
+        wanted = set(body.company_ids)
+        known = set(session.scalars(select(Company.id).where(Company.id.in_(wanted))))
+        if wanted - known:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Unknown company")
+        if wanted and membership.role is Role.OWNER:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT, "An owner works in every company"
+            )
+        current = allowed_company_ids(session, membership.id)
+        if wanted != current:
+            session.execute(
+                delete(MembershipCompany).where(MembershipCompany.membership_id == membership.id)
+            )
+            session.add_all(
+                MembershipCompany(membership_id=membership.id, company_id=company_id)
+                for company_id in sorted(wanted)
+            )
+            changes["company_ids"] = {"from": sorted(current), "to": sorted(wanted)}
+
+    if len(changes) > 1:
         record_audit(
-            access.session,
-            "member.role_changed",
+            session,
+            "member.role_changed" if "role" in changes else "member.access_changed",
             info=info,
             actor_user_id=access.user.id,
             tenant_id=access.tenant.id,
             entity_type="membership",
             entity_id=membership.id,
-            changes={
-                "user_id": user.id,
-                "role": {"from": membership.role.value, "to": body.role.value},
-            },
+            changes=changes,
         )
-        membership.role = body.role
-        access.session.commit()
-    return _member_out(membership, user)
+        session.commit()
+    return _member_out(session, membership, user)
+
+
+# --- Custom roles --------------------------------------------------------------------
+
+
+def _role_out(session: Session, role: CustomRole) -> RoleOut:
+    members = session.scalar(
+        select(func.count(Membership.id)).where(Membership.custom_role_id == role.id)
+    )
+    return RoleOut(
+        id=role.id,
+        name=role.name,
+        permissions={module: role.level(module).name.lower() for module in MODULES},
+        post_limit=role.post_limit,
+        members=members or 0,
+    )
+
+
+def _check_role_name(access: TenantAccess, name: str, except_id: int | None = None) -> None:
+    existing = access.session.scalar(
+        select(CustomRole.id).where(
+            CustomRole.tenant_id == access.tenant.id, CustomRole.name == name
+        )
+    )
+    if existing is not None and existing != except_id:
+        raise HTTPException(status.HTTP_409_CONFLICT, "There is already a role with this name")
+
+
+@router.get("/current/roles", response_model=list[RoleOut])
+def list_roles(access: AdminAccess) -> list[RoleOut]:
+    """The roles this organisation has made, besides the five built-in ones."""
+    roles = access.session.scalars(
+        select(CustomRole).where(CustomRole.tenant_id == access.tenant.id).order_by(CustomRole.name)
+    ).all()
+    return [_role_out(access.session, role) for role in roles]
+
+
+@router.post("/current/roles", response_model=RoleOut, status_code=status.HTTP_201_CREATED)
+def create_role(body: RoleIn, access: AdminAccess, info: RequestInfoDep) -> RoleOut:
+    _check_role_name(access, body.name)
+    role = CustomRole(
+        tenant_id=access.tenant.id,
+        name=body.name,
+        permissions=body.permissions,
+        post_limit=body.post_limit,
+    )
+    access.session.add(role)
+    access.session.flush()
+    _audit_role(access, info, "role.created", role)
+    access.session.commit()
+    return _role_out(access.session, role)
+
+
+@router.put("/current/roles/{role_id}", response_model=RoleOut)
+def update_role(role_id: int, body: RoleIn, access: AdminAccess, info: RequestInfoDep) -> RoleOut:
+    role = _get_role(access, role_id)
+    _check_role_name(access, body.name, except_id=role.id)
+    role.name, role.permissions, role.post_limit = body.name, body.permissions, body.post_limit
+    _audit_role(access, info, "role.updated", role)
+    access.session.commit()
+    return _role_out(access.session, role)
+
+
+@router.delete("/current/roles/{role_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_role(role_id: int, access: AdminAccess, info: RequestInfoDep) -> None:
+    role = _get_role(access, role_id)
+    if _role_out(access.session, role).members:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "Give its members another role before deleting this one"
+        )
+    _audit_role(access, info, "role.deleted", role)
+    access.session.delete(role)
+    access.session.commit()
+
+
+def _audit_role(access: TenantAccess, info: RequestInfo, action: str, role: CustomRole) -> None:
+    record_audit(
+        access.session,
+        action,
+        info=info,
+        actor_user_id=access.user.id,
+        tenant_id=access.tenant.id,
+        entity_type="role",
+        entity_id=role.id,
+        changes={
+            "name": role.name,
+            "permissions": role.permissions,
+            "post_limit": None if role.post_limit is None else str(role.post_limit),
+        },
+    )
 
 
 @router.delete("/current/members/{membership_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -301,7 +501,7 @@ def accept_invitation(
     """Joins the organisation of an invitation sent to the signed-in user's address."""
     tenant, membership = invitations.accept(session, body.token, user, info)
     session.commit()
-    return to_organisation_out(tenant, membership.role)
+    return to_organisation_out(session, tenant, membership)
 
 
 # --- Audit log -----------------------------------------------------------------------

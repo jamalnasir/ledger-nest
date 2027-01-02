@@ -18,9 +18,19 @@ and run with Docker Compose.
 - Sign-up and sign-in: Argon2 passwords, short-lived access tokens, and rotating refresh
   tokens in an httpOnly cookie, with theft detection
 - Rate limiting on sign-in and sign-up, counted in Redis (per address, and per email)
+- Two-factor sign-in with an authenticator app and recovery codes; a list of where an
+  account is signed in, with sign-out of any of them; sign-in history
 - Organisations: a user can belong to several and switch between them
+- Companies: an organisation holds one or more companies, each a legal entity with its own
+  books, currency, profile and document numbers
+- Branches and departments: optional tags on journal entries, invoices and bills, with
+  profit and loss for each one
 - Roles: owner, admin, accountant, clerk, viewer, checked on every request
-- Members: invite people by email, change roles, remove; an organisation always keeps an owner
+- Roles of your own: a level (none, view, draft, post, admin) for each part of the
+  application, and a limit on how much a person may post
+- A company can ask for a second person: whoever prepares a document cannot post it
+- Members: invite people by email, change roles, limit a person to some companies, remove;
+  an organisation always keeps an owner
 - Audit log: append-only record of who changed what, written in the same transaction
 - Optional demo mode with one demo login per role
 - General ledger:
@@ -33,6 +43,7 @@ and run with Docker Compose.
   - profit and loss for any date range, and balance sheet as of any date
   - year-end closing, which moves the year's profit or loss to retained earnings and can
     be undone by reopening the year
+  - opening balances for a company that moves from another system
 - Sales and receivables:
   - customers with payment terms, and tax rates
   - invoices and credit notes: drafts, posting, and voiding; posting numbers the document
@@ -60,8 +71,12 @@ and run with Docker Compose.
 - Email: invitations to join an organisation, password reset, email confirmation
 - A dashboard with cash, what is owed both ways, this year's result, and what needs attention
 - React app with screens for all of the above
+- English and Arabic, with right-to-left layout. The menu, sign-in and the dashboard are
+  translated so far; other screens are shown in English until they are.
+- The API is versioned: every route is under `/api/v1`
 - Docker Compose stack: MySQL, Redis, migrations, API, Celery worker, nginx web
-- CI: lint, type checks, tests on MySQL, migration check, Docker builds, secret scan
+- CI: lint, type checks, tests on MySQL, migration check, Docker builds, browser tests
+  against the whole stack, secret scan
 
 ## Quick start
 
@@ -97,17 +112,18 @@ stack sends email to Mailpit, at <http://localhost:8025>.
 | Path | Contents |
 |---|---|
 | `backend/app/core` | Settings, database session, shared column types, email, health checks |
-| `backend/app/tenancy` | Organisations, members, invitations, roles, tenant isolation |
-| `backend/app/auth` | Users, sign-in, tokens, password reset, email confirmation |
+| `backend/app/tenancy` | Organisations, companies, members, invitations, roles, tenant and company isolation |
+| `backend/app/auth` | Users, sign-in, two-factor codes, sessions, password reset, email confirmation |
 | `backend/app/audit` | Append-only audit log |
 | `backend/app/demo.py` | Demo accounts, controlled by `DEMO_MODE` |
-| `backend/app/ledger` | General ledger: accounts, periods, journal entries, statements |
+| `backend/app/ledger` | General ledger: accounts, periods, journal entries, statements, branches and departments, document numbers, opening balances |
 | `backend/app/sales` | Customers, tax rates, invoices, payments received, aged receivables |
 | `backend/app/purchases` | Vendors, purchase orders, bills, payments made, aged payables |
 | `backend/app/banking` | Bank accounts, statement import, matching, reconciliation |
 | `backend/app/reports` | Cash flow statement and the dashboard |
 | `backend/alembic` | Database migrations |
-| `frontend/src` | React app: `api`, `components`, `features`, `routes`, `utils` |
+| `frontend/src` | React app: `api`, `components`, `features`, `i18n`, `routes`, `utils` |
+| `frontend/e2e` | Browser tests (Playwright) |
 | `docs` | Logo files |
 | `compose.yaml`, `compose.dev.yaml` | Production-like stack and development overrides |
 
@@ -122,6 +138,26 @@ All organisations share one database. Isolation has three layers:
 3. **Tests:** the suite creates two tenants and checks that neither can see or change the
    other's data.
 
+Companies inside an organisation are kept apart the same way: every table that holds books
+carries a `company_id`, and queries are filtered to the company being worked in. A request
+names it with the `X-Company-Id` header; without one, the member's first company is used.
+
+## Browser tests
+
+The tests in `frontend/e2e` drive a real browser against a running stack with
+`DEMO_MODE=true`:
+
+```
+docker compose up -d --build
+cd frontend
+npx playwright install chromium
+npm run e2e
+```
+
+`E2E_BASE_URL` points them at another address, and `E2E_CHANNEL=chrome` uses an installed
+Chrome instead of the downloaded browser. Each run signs up a few test organisations, and
+sign-ups are limited to ten an hour for one address, so a third run in an hour is refused.
+
 ## Roadmap
 
 Done:
@@ -133,6 +169,8 @@ Done:
 4. Purchases and payables: vendors, purchase orders, bills, vendor credits, payments
 5. Banking: statement import, matching, reconciliation
 6. Reports: cash flow, comparisons, exports, dashboard
+7. Companies, branches and departments, roles of your own, posting limits, two-factor
+   sign-in, document numbers, opening balances, Arabic with right-to-left layout
 
 Not built yet:
 
@@ -142,7 +180,9 @@ Not built yet:
 - Goods received against a purchase order, and part-billing an order
 - Bank feeds, and matching one statement line to several entries
 - Inventory, fixed asset registers, budgets, recurring documents
-- Two-factor sign-in
+- VAT returns and tax invoices, payroll, consolidation across companies
+- Arabic for every screen and for PDFs
+- Opening balances for each customer and vendor
 
 ## Licence
 

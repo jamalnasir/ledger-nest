@@ -44,6 +44,8 @@ export interface BillSummary {
   bill_date: string
   due_date: string
   reference: string | null
+  branch_id: number | null
+  department_id: number | null
   subtotal: string
   tax_total: string
   total: string

@@ -14,8 +14,8 @@ from app.tenancy.context import tenant_context
 
 
 def set_up_ledger(session: Session, actor: Actor) -> None:
-    """Adds whatever is missing, so it is safe to run again. Does not commit."""
-    with tenant_context(actor.tenant_id):
+    """Gives the actor's company whatever it is missing. Safe to run again. Does not commit."""
+    with tenant_context(actor.tenant_id, actor.company_id):
         if not session.scalar(select(func.count(Account.id))):
             create_default_accounts(session)
         if not session.scalar(select(func.count(FiscalYear.id))):

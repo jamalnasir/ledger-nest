@@ -10,13 +10,14 @@ from tests.helpers import Account, register
 from tests.test_ledger import ACCOUNTS, _codes, _post
 
 YEAR = utcnow().year
-CASH_FLOW = "/api/reports/cash-flow"
+CASH_FLOW = "/api/v1/reports/cash-flow"
 
 
 def _bank(client: TestClient, account: Account, code: str = "1010") -> None:
     body = {"name": f"Bank {code}", "account_id": _codes(client, account)[code]}
     assert (
-        client.post("/api/banking/accounts", json=body, headers=account.headers).status_code == 201
+        client.post("/api/v1/banking/accounts", json=body, headers=account.headers).status_code
+        == 201
     )
 
 
@@ -106,7 +107,9 @@ def test_customer_statement(client: TestClient) -> None:
     ada = register(client, "ada@example.com")
     codes = _codes(client, ada)
     headers = ada.headers
-    customer = client.post("/api/sales/customers", json={"name": "Globex"}, headers=headers).json()
+    customer = client.post(
+        "/api/v1/sales/customers", json={"name": "Globex"}, headers=headers
+    ).json()
 
     def invoice(amount: str, on: str, kind: str = "invoice") -> Any:
         body = {
@@ -116,14 +119,14 @@ def test_customer_statement(client: TestClient) -> None:
             "post": True,
             "lines": [{"description": "Work", "unit_price": amount, "account_id": codes["4000"]}],
         }
-        return client.post("/api/sales/invoices", json=body, headers=headers).json()
+        return client.post("/api/v1/sales/invoices", json=body, headers=headers).json()
 
     january = invoice("100", f"{YEAR}-01-10")
     invoice("200", f"{YEAR}-02-10")
     invoice("30", f"{YEAR}-02-15", "credit_note")
     voided = invoice("999", f"{YEAR}-02-20")
     client.post(
-        f"/api/sales/invoices/{voided['id']}/void",
+        f"/api/v1/sales/invoices/{voided['id']}/void",
         json={"entry_date": f"{YEAR}-02-20"},
         headers=headers,
     )
@@ -135,10 +138,10 @@ def test_customer_statement(client: TestClient) -> None:
         "reference": "BT7",
         "allocations": [{"invoice_id": january["id"], "amount": "100"}],
     }
-    assert client.post("/api/sales/payments", json=payment, headers=headers).status_code == 201
+    assert client.post("/api/v1/sales/payments", json=payment, headers=headers).status_code == 201
 
     statement = client.get(
-        f"/api/sales/customers/{customer['id']}/statement",
+        f"/api/v1/sales/customers/{customer['id']}/statement",
         params={"date_from": f"{YEAR}-02-01", "date_to": f"{YEAR}-02-28"},
         headers=headers,
     ).json()
@@ -152,7 +155,7 @@ def test_customer_statement(client: TestClient) -> None:
         ("payment", 1, "-150.0000", "120.0000"),
     ]
     assert statement["lines"][2]["reference"] == "BT7"
-    customers = client.get("/api/sales/customers", headers=headers).json()
+    customers = client.get("/api/v1/sales/customers", headers=headers).json()
     assert customers[0]["balance"] == statement["closing_balance"]
 
 
@@ -161,7 +164,7 @@ def test_dashboard(client: TestClient) -> None:
     codes = _codes(client, ada)
     headers = ada.headers
     today = utcnow().date()
-    empty = client.get("/api/reports/dashboard", headers=headers).json()
+    empty = client.get("/api/v1/reports/dashboard", headers=headers).json()
     assert (empty["cash"], empty["bank_accounts"], empty["net_profit"]) == ("0.0000", 0, "0.0000")
     assert len(empty["months"]) == 6
     assert empty["months"][-1]["month"] == str(today.replace(day=1))
@@ -169,8 +172,12 @@ def test_dashboard(client: TestClient) -> None:
     _bank(client, ada)
     _post(client, ada, amount="1000", debit="1010", credit="3000", on=today)
     _post(client, ada, amount="120", debit="6100", credit="1010", on=today)
-    customer = client.post("/api/sales/customers", json={"name": "Globex"}, headers=headers).json()
-    vendor = client.post("/api/purchases/vendors", json={"name": "Initech"}, headers=headers).json()
+    customer = client.post(
+        "/api/v1/sales/customers", json={"name": "Globex"}, headers=headers
+    ).json()
+    vendor = client.post(
+        "/api/v1/purchases/vendors", json={"name": "Initech"}, headers=headers
+    ).json()
     line = {"description": "Work", "unit_price": "400"}
     invoice = {
         "customer_id": customer["id"],
@@ -180,20 +187,20 @@ def test_dashboard(client: TestClient) -> None:
     }
     assert (
         client.post(
-            "/api/sales/invoices", json={**invoice, "post": True}, headers=headers
+            "/api/v1/sales/invoices", json={**invoice, "post": True}, headers=headers
         ).status_code
         == 201
     )
-    assert client.post("/api/sales/invoices", json=invoice, headers=headers).status_code == 201
+    assert client.post("/api/v1/sales/invoices", json=invoice, headers=headers).status_code == 201
     bill = {
         "vendor_id": vendor["id"],
         "bill_date": str(today),
         "post": True,
         "lines": [{**line, "unit_price": "90", "account_id": codes["6300"]}],
     }
-    assert client.post("/api/purchases/bills", json=bill, headers=headers).status_code == 201
+    assert client.post("/api/v1/purchases/bills", json=bill, headers=headers).status_code == 201
 
-    data = client.get("/api/reports/dashboard", headers=headers).json()
+    data = client.get("/api/v1/reports/dashboard", headers=headers).json()
     assert (data["cash"], data["bank_accounts"]) == ("880.0000", 1)
     assert (data["receivables"], data["receivables_overdue"]) == ("400.0000", "0.0000")
     assert (data["payables"], data["payables_overdue"]) == ("90.0000", "0.0000")
@@ -211,4 +218,4 @@ def test_dashboard(client: TestClient) -> None:
 
     # Another organisation sees none of it.
     bob = register(client, "bob@example.com", "Bob & Co")
-    assert client.get("/api/reports/dashboard", headers=bob.headers).json()["cash"] == "0.0000"
+    assert client.get("/api/v1/reports/dashboard", headers=bob.headers).json()["cash"] == "0.0000"

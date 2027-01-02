@@ -1,6 +1,7 @@
 """Sales tables: customers, tax rates, invoices and payments received.
 
-Every table is tenant-scoped and every link is a composite foreign key on (tenant_id, id),
+Every table belongs to one company of a tenant, and every link is a composite foreign
+key on (tenant_id, id),
 the same as in the general ledger.
 """
 
@@ -30,7 +31,7 @@ from app.core.db import (
     str_enum,
     utcnow_seconds,
 )
-from app.tenancy.scoping import TenantScoped, tenant_table_args
+from app.tenancy.scoping import CompanyScoped, company_table_args
 
 
 def _account_key(column: str) -> ForeignKeyConstraint:
@@ -39,9 +40,9 @@ def _account_key(column: str) -> ForeignKeyConstraint:
     )
 
 
-class Customer(IdMixin, TenantScoped, TimestampMixin, Base):
+class Customer(IdMixin, CompanyScoped, TimestampMixin, Base):
     __tablename__ = "customers"
-    __table_args__ = tenant_table_args(UniqueConstraint("tenant_id", "name"))
+    __table_args__ = company_table_args(UniqueConstraint("tenant_id", "company_id", "name"))
 
     name: Mapped[str] = mapped_column(String(200))
     email: Mapped[str | None] = mapped_column(String(255))
@@ -53,12 +54,12 @@ class Customer(IdMixin, TenantScoped, TimestampMixin, Base):
     is_active: Mapped[bool] = mapped_column(default=True)
 
 
-class TaxRate(IdMixin, TenantScoped, TimestampMixin, Base):
+class TaxRate(IdMixin, CompanyScoped, TimestampMixin, Base):
     """A sales tax: a percentage, and the liability account the tax collected goes to."""
 
     __tablename__ = "tax_rates"
-    __table_args__ = tenant_table_args(
-        UniqueConstraint("tenant_id", "name"),
+    __table_args__ = company_table_args(
+        UniqueConstraint("tenant_id", "company_id", "name"),
         _account_key("account_id"),
         CheckConstraint("rate >= 0 AND rate <= 100", name="rate_is_a_percentage"),
     )
@@ -69,12 +70,12 @@ class TaxRate(IdMixin, TenantScoped, TimestampMixin, Base):
     is_active: Mapped[bool] = mapped_column(default=True)
 
 
-class SalesSettings(IdMixin, TenantScoped, TimestampMixin, Base):
+class SalesSettings(IdMixin, CompanyScoped, TimestampMixin, Base):
     """One row per organisation: the account that holds what customers owe."""
 
     __tablename__ = "sales_settings"
-    __table_args__ = tenant_table_args(
-        UniqueConstraint("tenant_id"), _account_key("receivable_account_id")
+    __table_args__ = company_table_args(
+        UniqueConstraint("tenant_id", "company_id"), _account_key("receivable_account_id")
     )
 
     receivable_account_id: Mapped[int] = mapped_column(BigId)
@@ -91,7 +92,7 @@ class InvoiceKind(enum.StrEnum):
     CREDIT_NOTE = "credit_note"  # we owe the customer: a return, a discount, a correction
 
 
-class Invoice(IdMixin, TenantScoped, Base):
+class Invoice(IdMixin, CompanyScoped, Base):
     """A sales invoice, or a credit note, which is an invoice the other way round.
 
     A draft can be edited and deleted. Posting gives it the next number of its kind and
@@ -101,9 +102,9 @@ class Invoice(IdMixin, TenantScoped, Base):
     """
 
     __tablename__ = "invoices"
-    __table_args__ = tenant_table_args(
+    __table_args__ = company_table_args(
         # Invoices and credit notes are numbered separately.
-        UniqueConstraint("tenant_id", "kind", "number"),
+        UniqueConstraint("tenant_id", "company_id", "kind", "number"),
         ForeignKeyConstraint(
             ["tenant_id", "customer_id"],
             ["customers.tenant_id", "customers.id"],
@@ -115,6 +116,14 @@ class Invoice(IdMixin, TenantScoped, Base):
             ondelete="RESTRICT",
         ),
         _account_key("receivable_account_id"),
+        ForeignKeyConstraint(
+            ["tenant_id", "branch_id"], ["branches.tenant_id", "branches.id"], ondelete="RESTRICT"
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "department_id"],
+            ["departments.tenant_id", "departments.id"],
+            ondelete="RESTRICT",
+        ),
         Index("ix_invoices_tenant_id_customer_id", "tenant_id", "customer_id"),
         Index("ix_invoices_tenant_id_invoice_date", "tenant_id", "invoice_date", "id"),
     )
@@ -129,6 +138,9 @@ class Invoice(IdMixin, TenantScoped, Base):
     due_date: Mapped[date] = mapped_column(Date)
     reference: Mapped[str | None] = mapped_column(String(100))
     notes: Mapped[str | None] = mapped_column(String(1000))
+    # Optional tags, copied to every line of the journal entry when it is posted.
+    branch_id: Mapped[int | None] = mapped_column(BigId)
+    department_id: Mapped[int | None] = mapped_column(BigId)
     subtotal: Mapped[Money] = mapped_column(default=Decimal(0))
     tax_total: Mapped[Money] = mapped_column(default=Decimal(0))
     total: Mapped[Money] = mapped_column(default=Decimal(0))
@@ -151,11 +163,11 @@ class Invoice(IdMixin, TenantScoped, Base):
     )
 
 
-class InvoiceLine(IdMixin, TenantScoped, Base):
+class InvoiceLine(IdMixin, CompanyScoped, Base):
     """One line of an invoice. `amount` is quantity times unit price, before tax."""
 
     __tablename__ = "invoice_lines"
-    __table_args__ = tenant_table_args(
+    __table_args__ = company_table_args(
         UniqueConstraint("tenant_id", "invoice_id", "line_no"),
         ForeignKeyConstraint(
             ["tenant_id", "invoice_id"], ["invoices.tenant_id", "invoices.id"], ondelete="CASCADE"
@@ -187,7 +199,7 @@ class PaymentStatus(enum.StrEnum):
     VOID = "void"
 
 
-class CustomerPayment(IdMixin, TenantScoped, Base):
+class CustomerPayment(IdMixin, CompanyScoped, Base):
     """Money received from a customer, shared out over their invoices.
 
     Whatever is not shared out stays on the customer's account as credit, and can be
@@ -197,9 +209,9 @@ class CustomerPayment(IdMixin, TenantScoped, Base):
     """
 
     __tablename__ = "customer_payments"
-    __table_args__ = tenant_table_args(
-        UniqueConstraint("tenant_id", "number"),
-        UniqueConstraint("tenant_id", "idempotency_key"),
+    __table_args__ = company_table_args(
+        UniqueConstraint("tenant_id", "company_id", "number"),
+        UniqueConstraint("tenant_id", "company_id", "idempotency_key"),
         ForeignKeyConstraint(
             ["tenant_id", "customer_id"],
             ["customers.tenant_id", "customers.id"],
@@ -243,11 +255,11 @@ class CustomerPayment(IdMixin, TenantScoped, Base):
     )
 
 
-class PaymentAllocation(IdMixin, TenantScoped, Base):
+class PaymentAllocation(IdMixin, CompanyScoped, Base):
     """The part of a payment that pays one invoice."""
 
     __tablename__ = "payment_allocations"
-    __table_args__ = tenant_table_args(
+    __table_args__ = company_table_args(
         UniqueConstraint("tenant_id", "payment_id", "invoice_id"),
         ForeignKeyConstraint(
             ["tenant_id", "payment_id"],
@@ -269,11 +281,11 @@ class PaymentAllocation(IdMixin, TenantScoped, Base):
     allocated_on: Mapped[date] = mapped_column(Date)
 
 
-class CreditAllocation(IdMixin, TenantScoped, Base):
+class CreditAllocation(IdMixin, CompanyScoped, Base):
     """The part of a credit note that settles one invoice."""
 
     __tablename__ = "credit_allocations"
-    __table_args__ = tenant_table_args(
+    __table_args__ = company_table_args(
         UniqueConstraint("tenant_id", "credit_note_id", "invoice_id"),
         ForeignKeyConstraint(
             ["tenant_id", "credit_note_id"],

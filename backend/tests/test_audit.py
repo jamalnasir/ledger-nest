@@ -6,8 +6,8 @@ from sqlalchemy.orm import Session
 from app.audit.models import AuditLog, AuditLogImmutableError
 from tests.helpers import Account, register
 
-AUDIT = "/api/organisations/current/audit-log"
-MEMBERS = "/api/organisations/current/members"
+AUDIT = "/api/v1/organisations/current/audit-log"
+MEMBERS = "/api/v1/organisations/current/members"
 
 
 def test_changes_are_recorded_with_who_and_what(client: TestClient) -> None:
@@ -17,7 +17,7 @@ def test_changes_are_recorded_with_who_and_what(client: TestClient) -> None:
         MEMBERS, json={"email": bob.email, "role": "clerk"}, headers=owner.headers
     ).json()
     client.patch(f"{MEMBERS}/{member['id']}", json={"role": "admin"}, headers=owner.headers)
-    client.patch("/api/organisations/current", json={"name": "Acme Ltd"}, headers=owner.headers)
+    client.patch("/api/v1/organisations/current", json={"name": "Acme Ltd"}, headers=owner.headers)
     client.delete(f"{MEMBERS}/{member['id']}", headers=owner.headers)
 
     page = client.get(AUDIT, headers=owner.headers).json()
@@ -41,7 +41,7 @@ def test_changes_are_recorded_with_who_and_what(client: TestClient) -> None:
 def test_audit_log_shows_only_the_active_organisation(client: TestClient) -> None:
     ada = register(client, "ada@example.com", "Ada Co")
     bob = register(client, "bob@example.com", "Bob Co")
-    client.patch("/api/organisations/current", json={"name": "Bob Renamed"}, headers=bob.headers)
+    client.patch("/api/v1/organisations/current", json={"name": "Bob Renamed"}, headers=bob.headers)
 
     ada_actions = [e["action"] for e in client.get(AUDIT, headers=ada.headers).json()["items"]]
     assert ada_actions == ["organisation.created"]
@@ -59,7 +59,7 @@ def test_audit_log_pages_from_newest_to_oldest(client: TestClient) -> None:
     owner = register(client, "owner@example.com", "Name 0")
     for number in range(1, 5):
         client.patch(
-            "/api/organisations/current", json={"name": f"Name {number}"}, headers=owner.headers
+            "/api/v1/organisations/current", json={"name": f"Name {number}"}, headers=owner.headers
         )
 
     first = client.get(AUDIT, params={"limit": 2}, headers=owner.headers).json()
@@ -78,11 +78,11 @@ def test_audit_log_pages_from_newest_to_oldest(client: TestClient) -> None:
 
 def test_sign_in_events_are_recorded(client: TestClient, engine: Engine) -> None:
     account = register(client, "ada@example.com")
-    client.post("/api/auth/login", json={"email": account.email, "password": "wrong password"})
+    client.post("/api/v1/auth/login", json={"email": account.email, "password": "wrong password"})
     client.post(
-        "/api/auth/login", json={"email": account.email, "password": "a long test passphrase"}
+        "/api/v1/auth/login", json={"email": account.email, "password": "a long test passphrase"}
     )
-    client.post("/api/auth/logout")
+    client.post("/api/v1/auth/logout")
 
     with Session(engine) as session:
         actions = session.scalars(

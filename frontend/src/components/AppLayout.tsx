@@ -18,12 +18,15 @@ import {
   Title,
   UnstyledButton,
   useComputedColorScheme,
+  useDirection,
   useMantineColorScheme,
 } from '@mantine/core'
+import { useTranslation } from 'react-i18next'
 import { useDisclosure } from '@mantine/hooks'
 import {
   IconBook2,
   IconBuildingBank,
+  IconBuildingSkyscraper,
   IconBuildingStore,
   IconChartBar,
   IconHistory,
@@ -34,12 +37,16 @@ import {
   IconSettings,
   IconShoppingCart,
   IconSun,
+  IconHash,
+  IconLanguage,
+  IconLock,
+  IconShieldLock,
   IconUsers,
   type Icon,
 } from '@tabler/icons-react'
 import { Link, NavLink as RouterNavLink, Outlet, useLocation } from 'react-router'
 
-import { roleAtLeast } from '../api/types.ts'
+import { can, roleAtLeast } from '../api/types.ts'
 import { useAuth } from '../features/auth/auth-context.ts'
 import { NewOrganisationForm } from '../features/settings/NewOrganisationForm.tsx'
 import {
@@ -50,6 +57,7 @@ import {
   settingsNavigation,
 } from '../routes/navigation.ts'
 import { ConfirmEmailBanner } from './ConfirmEmailBanner.tsx'
+import { directionOf, type LanguageCode, LANGUAGES, setLanguage } from '../i18n/index.ts'
 import { Logo } from './Logo.tsx'
 
 const ICONS: Record<string, Icon> = {
@@ -60,7 +68,11 @@ const ICONS: Record<string, Icon> = {
   '/banking': IconBuildingBank,
   '/reports': IconChartBar,
   '/settings/organisation': IconBuildingStore,
+  '/settings/companies': IconBuildingSkyscraper,
   '/settings/members': IconUsers,
+  '/settings/roles': IconShieldLock,
+  '/settings/numbering': IconHash,
+  '/settings/security': IconLock,
   '/settings/audit-log': IconHistory,
 }
 
@@ -71,15 +83,23 @@ function initials(name: string | undefined): string {
 }
 
 export function AppLayout() {
-  const { user, organisation, organisations, switchOrganisation, logout } = useAuth()
+  const { user, organisation, organisations, company, switchOrganisation, switchCompany, logout } =
+    useAuth()
   const { pathname } = useLocation()
+  const { t, i18n } = useTranslation()
+  const { setDirection } = useDirection()
+  const changeLanguage = (code: LanguageCode) => {
+    setDirection(directionOf(code))
+    void setLanguage(code)
+  }
   const [navOpened, nav] = useDisclosure()
   const [newOrgOpened, newOrg] = useDisclosure()
   const { setColorScheme } = useMantineColorScheme()
   const dark = useComputedColorScheme('light') === 'dark'
 
   const visible = (item: NavigationItem) =>
-    !item.minimumRole || (organisation && roleAtLeast(organisation.role, item.minimumRole))
+    (!item.minimumRole || (organisation && roleAtLeast(organisation.role, item.minimumRole))) &&
+    (!item.module || (organisation && can(organisation, item.module, 'view')))
 
   const link = (item: NavigationItem) => {
     const IconFor = ICONS[item.path] ?? IconSettings
@@ -91,7 +111,7 @@ export function AppLayout() {
           component={RouterNavLink}
           to={item.path}
           end={item.path === '/'}
-          label={item.label}
+          label={t(item.label)}
           leftSection={<IconFor size={17} stroke={1.7} />}
           className="ln-nav-link"
           active={open}
@@ -104,7 +124,7 @@ export function AppLayout() {
               key={child.path}
               component={Link}
               to={child.path}
-              label={child.label}
+              label={t(child.label)}
               className="ln-nav-link ln-nav-sub"
               active={child.path === current}
               variant="subtle"
@@ -133,23 +153,23 @@ export function AppLayout() {
               onClick={nav.toggle}
               hiddenFrom="sm"
               size="sm"
-              aria-label="Menu"
+              aria-label={t('Menu')}
             />
             <Group w={218} visibleFrom="sm">
               <Logo />
             </Group>
             {section && (
-              <Breadcrumbs separator="›" visibleFrom="md" aria-label="You are here">
-                <Anchor component={Link} to="/" c="dimmed" aria-label="Dashboard" lh={1}>
+              <Breadcrumbs separator="›" visibleFrom="md" aria-label={t('You are here')}>
+                <Anchor component={Link} to="/" c="dimmed" aria-label={t('Dashboard')} lh={1}>
                   <IconHome size={16} stroke={1.7} />
                 </Anchor>
-                {section.path !== '/' && (
+                {section.path !== '/' && page && (
                   <Anchor component={Link} to={section.path} c="dimmed" size="sm">
-                    {section.label}
+                    {t(section.label)}
                   </Anchor>
                 )}
                 <Text size="sm" fw={500}>
-                  {page?.label ?? section.label}
+                  {t(page?.label ?? section.label)}
                 </Text>
               </Breadcrumbs>
             )}
@@ -158,25 +178,54 @@ export function AppLayout() {
           <Group wrap="nowrap" gap="sm">
             {organisation && (
               <NativeSelect
-                aria-label="Organisation"
+                aria-label={t('Organisation')}
                 value={String(organisation.id)}
                 onChange={(event) => switchOrganisation(Number(event.currentTarget.value))}
                 data={organisations.map((o) => ({ value: String(o.id), label: o.name }))}
                 maw={220}
               />
             )}
+            {organisation && company && organisation.companies.length > 1 && (
+              <NativeSelect
+                aria-label={t('Company')}
+                value={String(company.id)}
+                onChange={(event) => switchCompany(Number(event.currentTarget.value))}
+                data={organisation.companies.map((c) => ({ value: String(c.id), label: c.name }))}
+                maw={200}
+              />
+            )}
             <ActionIcon
               variant="default"
               size="lg"
               radius="xl"
-              aria-label={dark ? 'Use the light theme' : 'Use the dark theme'}
+              aria-label={dark ? t('Use the light theme') : t('Use the dark theme')}
               onClick={() => setColorScheme(dark ? 'light' : 'dark')}
             >
               {dark ? <IconSun size={17} stroke={1.7} /> : <IconMoon size={17} stroke={1.7} />}
             </ActionIcon>
+            <Menu position="bottom-end" width={160}>
+              <Menu.Target>
+                <ActionIcon variant="default" size="lg" radius="xl" aria-label={t('Language')}>
+                  <IconLanguage size={17} stroke={1.7} />
+                </ActionIcon>
+              </Menu.Target>
+              <Menu.Dropdown>
+                {LANGUAGES.map((language) => (
+                  <Menu.Item
+                    key={language.code}
+                    lang={language.code}
+                    aria-current={i18n.language === language.code ? 'true' : undefined}
+                    fw={i18n.language === language.code ? 600 : undefined}
+                    onClick={() => changeLanguage(language.code)}
+                  >
+                    {language.name}
+                  </Menu.Item>
+                ))}
+              </Menu.Dropdown>
+            </Menu>
             <Menu position="bottom-end" width={240}>
               <Menu.Target>
-                <UnstyledButton aria-label={`Account: ${user?.full_name ?? ''}`}>
+                <UnstyledButton aria-label={t('Account: {{name}}', { name: user?.full_name ?? '' })}>
                   <Avatar color="orange" radius="xl" size={36}>
                     {initials(user?.full_name)}
                   </Avatar>
@@ -188,9 +237,12 @@ export function AppLayout() {
                   <br />
                   {user?.email}
                 </Menu.Label>
-                <Menu.Item onClick={newOrg.open}>New organisation</Menu.Item>
+                <Menu.Item component={RouterNavLink} to="/settings/security">
+                  {t('Security')}
+                </Menu.Item>
+                <Menu.Item onClick={newOrg.open}>{t('New organisation')}</Menu.Item>
                 <Menu.Divider />
-                <Menu.Item onClick={() => void logout()}>Sign out</Menu.Item>
+                <Menu.Item onClick={() => void logout()}>{t('Sign out')}</Menu.Item>
               </Menu.Dropdown>
             </Menu>
           </Group>
@@ -201,9 +253,9 @@ export function AppLayout() {
         <AppShell.Section grow component={ScrollArea} px="sm" pb="md">
           {organisation && (
             <>
-              <div className="ln-nav-label">Main menu</div>
+              <div className="ln-nav-label">{t('Main menu')}</div>
               {navigation.filter(visible).map(link)}
-              <div className="ln-nav-label">Settings</div>
+              <div className="ln-nav-label">{t('Settings')}</div>
               {settingsNavigation.filter(visible).map(link)}
             </>
           )}
@@ -216,24 +268,24 @@ export function AppLayout() {
           <Center>
             <Paper withBorder p="xl" maw={420} w="100%">
               <Stack>
-                <Title order={3}>Create an organisation</Title>
-                <Text c="dimmed">You are not a member of any organisation yet.</Text>
+                <Title order={3}>{t('Create an organisation')}</Title>
+                <Text c="dimmed">{t('You are not a member of any organisation yet.')}</Text>
                 <NewOrganisationForm />
               </Stack>
             </Paper>
           </Center>
         ) : pathname === '/' ? (
           // The dashboard lays out its own panels. The key remounts the page when the
-          // organisation changes, so no state leaks across.
-          <Outlet key={organisation.id} />
+          // organisation or company changes, so no state leaks across.
+          <Outlet key={`${organisation.id}-${company?.id}`} />
         ) : (
           <Paper withBorder p="lg" className="ln-page">
-            <Outlet key={organisation.id} />
+            <Outlet key={`${organisation.id}-${company?.id}`} />
           </Paper>
         )}
       </AppShell.Main>
 
-      <Modal opened={newOrgOpened} onClose={newOrg.close} title="New organisation">
+      <Modal opened={newOrgOpened} onClose={newOrg.close} title={t('New organisation')}>
         <NewOrganisationForm onCreated={newOrg.close} />
       </Modal>
     </AppShell>

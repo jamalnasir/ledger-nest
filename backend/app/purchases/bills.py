@@ -9,9 +9,11 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.db import utcnow_seconds
-from app.ledger import journals
+from app.ledger import journals, numbering
+from app.ledger.approvals import check_second_person
 from app.ledger.common import Actor, audit
-from app.ledger.documents import document_label, round_money, tenant_money_places
+from app.ledger.dimensions import check_tags
+from app.ledger.documents import round_money, tenant_money_places
 from app.ledger.models import Account, AccountType, JournalEntry, JournalLine
 from app.purchases.models import (
     Bill,
@@ -48,7 +50,7 @@ KINDS: dict[BillKind, tuple[str, str, str]] = {
 
 
 def bill_label(bill: Bill) -> str:
-    return document_label(KINDS[bill.kind][1], bill.number)
+    return numbering.label(KINDS[bill.kind][0], bill.number, bill)
 
 
 def _noun(bill: Bill) -> str:
@@ -230,6 +232,9 @@ def _apply(session: Session, actor: Actor, bill: Bill, body: BillIn, *, new: boo
         bill.due_date = body.bill_date  # nothing falls due on a vendor credit
     bill.reference = body.reference or None
     bill.notes = body.notes or None
+    check_tags(session, {body.branch_id}, {body.department_id})
+    bill.branch_id = body.branch_id
+    bill.department_id = body.department_id
     if new:
         session.add(bill)
     else:
@@ -302,6 +307,7 @@ def post_bill(session: Session, actor: Actor, bill: Bill) -> Bill:
     noun = _noun(bill)
     if bill.status is not BillStatus.DRAFT:
         raise HTTPException(status.HTTP_409_CONFLICT, f"This {noun} is already posted")
+    check_second_person(session, actor, bill.created_by_id, noun)
     if bill.total <= 0:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -360,6 +366,9 @@ def post_bill(session: Session, actor: Actor, bill: Bill) -> Bill:
             ),
         ],
     )
+    for journal_line in entry.lines:
+        journal_line.branch_id = bill.branch_id
+        journal_line.department_id = bill.department_id
     session.add(entry)
     session.flush()
     journals.post_entry(session, actor, entry)
@@ -516,6 +525,8 @@ def _summary_fields(bill: Bill, vendor_name: str, paid: Decimal, credited: Decim
         "bill_date": bill.bill_date,
         "due_date": bill.due_date,
         "reference": bill.reference,
+        "branch_id": bill.branch_id,
+        "department_id": bill.department_id,
         "subtotal": bill.subtotal,
         "tax_total": bill.tax_total,
         "total": bill.total,

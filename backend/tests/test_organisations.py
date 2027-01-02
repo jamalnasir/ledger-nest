@@ -2,7 +2,7 @@ from fastapi.testclient import TestClient
 
 from tests.helpers import Account, register
 
-MEMBERS = "/api/organisations/current/members"
+MEMBERS = "/api/v1/organisations/current/members"
 
 
 def _add(client: TestClient, admin: Account, email: str, role: str) -> dict[str, object]:
@@ -19,12 +19,14 @@ def _as_member_of(account: Account, organisation: Account) -> Account:
 def test_create_and_list_organisations(client: TestClient) -> None:
     ada = register(client, "ada@example.com", "First Co")
     created = client.post(
-        "/api/organisations", json={"name": "Second Co", "base_currency": "EUR"}, headers=ada.bearer
+        "/api/v1/organisations",
+        json={"name": "Second Co", "base_currency": "EUR"},
+        headers=ada.bearer,
     )
     assert created.status_code == 201
     assert created.json()["role"] == "owner"
 
-    listed = client.get("/api/organisations", headers=ada.bearer).json()
+    listed = client.get("/api/v1/organisations", headers=ada.bearer).json()
     assert [(o["name"], o["base_currency"]) for o in listed] == [
         ("First Co", "USD"),
         ("Second Co", "EUR"),
@@ -35,10 +37,10 @@ def test_create_and_list_organisations(client: TestClient) -> None:
 def test_users_only_see_their_own_organisations(client: TestClient) -> None:
     ada = register(client, "ada@example.com", "Ada Co")
     bob = register(client, "bob@example.com", "Bob Co")
-    assert [o["name"] for o in client.get("/api/organisations", headers=ada.bearer).json()] == [
+    assert [o["name"] for o in client.get("/api/v1/organisations", headers=ada.bearer).json()] == [
         "Ada Co"
     ]
-    assert [o["name"] for o in client.get("/api/organisations", headers=bob.bearer).json()] == [
+    assert [o["name"] for o in client.get("/api/v1/organisations", headers=bob.bearer).json()] == [
         "Bob Co"
     ]
 
@@ -48,17 +50,21 @@ def test_another_organisation_cannot_be_entered(client: TestClient) -> None:
     bob = register(client, "bob@example.com", "Bob Co")
     intruder = _as_member_of(ada, bob)
 
-    for path in ("/api/organisations/current", MEMBERS, "/api/organisations/current/audit-log"):
+    for path in (
+        "/api/v1/organisations/current",
+        MEMBERS,
+        "/api/v1/organisations/current/audit-log",
+    ):
         assert client.get(path, headers=intruder.headers).status_code == 403, path
     rename = client.patch(
-        "/api/organisations/current", json={"name": "Hacked"}, headers=intruder.headers
+        "/api/v1/organisations/current", json={"name": "Hacked"}, headers=intruder.headers
     )
     assert rename.status_code == 403
     # An organisation that does not exist gives the same answer as one you are not in.
     missing = Account(ada.email, ada.token, 999_999)
-    assert client.get("/api/organisations/current", headers=missing.headers).status_code == 403
+    assert client.get("/api/v1/organisations/current", headers=missing.headers).status_code == 403
     # Without the header there is no organisation to act in.
-    assert client.get("/api/organisations/current", headers=ada.bearer).status_code == 422
+    assert client.get("/api/v1/organisations/current", headers=ada.bearer).status_code == 422
 
 
 def test_rename_needs_admin(client: TestClient) -> None:
@@ -68,17 +74,20 @@ def test_rename_needs_admin(client: TestClient) -> None:
     clerk_here = _as_member_of(clerk, owner)
 
     denied = client.patch(
-        "/api/organisations/current", json={"name": "Nope"}, headers=clerk_here.headers
+        "/api/v1/organisations/current", json={"name": "Nope"}, headers=clerk_here.headers
     )
     assert denied.status_code == 403
     renamed = client.patch(
-        "/api/organisations/current", json={"name": "Renamed Ltd"}, headers=owner.headers
+        "/api/v1/organisations/current", json={"name": "Renamed Ltd"}, headers=owner.headers
     )
     assert renamed.status_code == 200
     assert renamed.json()["name"] == "Renamed Ltd"
-    assert client.get("/api/organisations/current", headers=clerk_here.headers).json() == {
+    assert client.get("/api/v1/organisations/current", headers=clerk_here.headers).json() == {
         **renamed.json(),
         "role": "clerk",
+        "permissions": dict.fromkeys(
+            ("ledger", "sales", "purchases", "banking", "reports"), "draft"
+        ),
     }
 
 
@@ -103,7 +112,7 @@ def test_adding_members(client: TestClient) -> None:
         ("owner@example.com", "owner"),
     ]
     # Bob now sees both organisations.
-    assert len(client.get("/api/organisations", headers=bob.bearer).json()) == 2
+    assert len(client.get("/api/v1/organisations", headers=bob.bearer).json()) == 2
 
 
 def test_roles_below_admin_cannot_manage_members(client: TestClient) -> None:
@@ -179,7 +188,7 @@ def test_the_last_owner_cannot_be_removed_or_demoted(client: TestClient) -> None
     )
     assert promote.status_code == 200
     assert client.delete(f"{MEMBERS}/{owner_member_id}", headers=owner.headers).status_code == 204
-    assert client.get("/api/organisations/current", headers=owner.headers).status_code == 403
+    assert client.get("/api/v1/organisations/current", headers=owner.headers).status_code == 403
 
 
 def test_members_can_leave_and_admins_can_remove(client: TestClient) -> None:
@@ -193,7 +202,7 @@ def test_members_can_leave_and_admins_can_remove(client: TestClient) -> None:
     assert (
         client.delete(f"{MEMBERS}/{bob_member['id']}", headers=bob_here.headers).status_code == 204
     )
-    assert client.get("/api/organisations/current", headers=bob_here.headers).status_code == 403
+    assert client.get("/api/v1/organisations/current", headers=bob_here.headers).status_code == 403
     assert (
         client.delete(f"{MEMBERS}/{carol_member['id']}", headers=owner.headers).status_code == 204
     )

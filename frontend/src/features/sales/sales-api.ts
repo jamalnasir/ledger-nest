@@ -6,6 +6,7 @@ import { todayIso } from '../../utils/dates.ts'
 import { toUnits } from '../../utils/decimal.ts'
 import { useOrganisation } from '../auth/auth-context.ts'
 import { useLedgerKey } from '../ledger/ledger-api.ts'
+import { documentLabel } from '../../utils/numbering.ts'
 
 /** Query keys start with the organisation, so one organisation's data is never shown in another. */
 export function useSalesKey(): (...parts: unknown[]) => unknown[] {
@@ -45,12 +46,8 @@ export function useTaxRates() {
   })
 }
 
-function documentLabel(prefix: string, number: number | null): string {
-  return number === null ? 'Draft' : `${prefix}-${String(number).padStart(4, '0')}`
-}
-
 export function invoiceLabel(invoice: { number: number | null; kind?: InvoiceKind }): string {
-  return documentLabel(invoice.kind === 'credit_note' ? 'CN' : 'INV', invoice.number)
+  return documentLabel(invoice.kind === 'credit_note' ? 'credit_note' : 'invoice', invoice.number)
 }
 
 /** "invoice" or "credit note", for headings and messages. */
@@ -59,7 +56,7 @@ export function kindName(kind: InvoiceKind): string {
 }
 
 export function paymentLabel(payment: { number: number | null }): string {
-  return documentLabel('PAY', payment.number)
+  return documentLabel('customer_payment', payment.number)
 }
 
 /** "10.0000" becomes "10%", "7.2500" becomes "7.25%". */

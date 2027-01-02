@@ -28,7 +28,7 @@ import type {
   StatementLine,
   StatementPage,
 } from '../../api/banking-types.ts'
-import { roleAtLeast } from '../../api/types.ts'
+import { can } from '../../api/types.ts'
 import { FormError } from '../../components/FormError.tsx'
 import { formatDate, todayIso } from '../../utils/dates.ts'
 import { formatMoney } from '../../utils/money.ts'
@@ -99,7 +99,7 @@ function StatementPanel({ bank }: { bank: BankAccount }) {
   const organisation = useOrganisation()
   const key = useBankingKey()
   const refresh = useRefreshBanking()
-  const canEdit = roleAtLeast(organisation.role, 'clerk')
+  const canEdit = can(organisation, 'banking', 'draft')
   const [filter, setFilter] = useState<'unmatched' | 'all'>('unmatched')
   const [page, setPage] = useState(1)
   const [dialog, setDialog] = useState<'import' | 'add' | null>(null)
@@ -432,7 +432,7 @@ function MatchForm({ line, onDone }: { line: StatementLine; onDone: () => Promis
   const organisation = useOrganisation()
   const key = useBankingKey()
   const accounts = useAccounts()
-  const canPost = roleAtLeast(organisation.role, 'accountant')
+  const canPost = can(organisation, 'banking', 'post')
   const [accountId, setAccountId] = useState('')
   const money = (value: string) => formatMoney(value, organisation.base_currency)
   const out = line.amount.startsWith('-')

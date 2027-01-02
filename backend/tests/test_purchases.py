@@ -10,13 +10,13 @@ from tests.helpers import Account, register
 from tests.test_ledger import ENTRIES, _codes, _member, _period_id
 
 YEAR = utcnow().year
-VENDORS = "/api/purchases/vendors"
-TAX_RATES = "/api/sales/tax-rates"
-SETTINGS = "/api/purchases/settings"
-BILLS = "/api/purchases/bills"
-PAYMENTS = "/api/purchases/payments"
-AGED = "/api/purchases/aged-payables"
-TRIAL_BALANCE = "/api/ledger/trial-balance"
+VENDORS = "/api/v1/purchases/vendors"
+TAX_RATES = "/api/v1/sales/tax-rates"
+SETTINGS = "/api/v1/purchases/settings"
+BILLS = "/api/v1/purchases/bills"
+PAYMENTS = "/api/v1/purchases/payments"
+AGED = "/api/v1/purchases/aged-payables"
+TRIAL_BALANCE = "/api/v1/ledger/trial-balance"
 MARCH_10 = f"{YEAR}-03-10"
 
 
@@ -271,7 +271,7 @@ def test_an_bill_that_cannot_be_posted_keeps_its_number_free(client: TestClient)
     ada = register(client, "ada@example.com")
     vendor_id = _vendor(client, ada)
     closed = client.post(
-        f"/api/ledger/periods/{_period_id(client, ada, 2)}/close", headers=ada.headers
+        f"/api/v1/ledger/periods/{_period_id(client, ada, 2)}/close", headers=ada.headers
     )
     assert closed.status_code == 200
 

@@ -56,6 +56,47 @@ class AccountUpdateIn(BaseModel):
     cash_flow: CashFlowSection | None = None
 
 
+# --- Branches and departments --------------------------------------------------------
+
+
+class DimensionIn(BaseModel):
+    code: AccountCode
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+    is_active: bool = True
+
+
+class DimensionOut(BaseModel):
+    id: int
+    code: str
+    name: str
+    is_active: bool
+
+
+# --- Document numbers ----------------------------------------------------------------
+
+
+class NumberingIn(BaseModel):
+    name: str
+    # Letters and digits before the number; empty for a bare number.
+    prefix: Annotated[
+        str, StringConstraints(strip_whitespace=True, pattern=r"^[A-Za-z0-9/]{0,10}$")
+    ]
+    # The number is filled with zeros to at least this many digits.
+    padding: Annotated[int, Field(ge=1, le=10)]
+    # Left out: unchanged. It can only go up.
+    next_number: Annotated[int, Field(ge=1, le=999_999_999)] | None = None
+
+
+class NumberingOut(BaseModel):
+    name: str
+    label: str
+    prefix: str
+    padding: int
+    next_number: int
+    # What the next document will be called.
+    example: str
+
+
 # --- Financial years and periods -----------------------------------------------------
 
 
@@ -96,6 +137,8 @@ class JournalLineIn(BaseModel):
     description: OptionalText | None = None
     debit: Amount = Decimal(0)
     credit: Amount = Decimal(0)
+    branch_id: int | None = None
+    department_id: int | None = None
 
     @model_validator(mode="after")
     def _one_sided(self) -> Self:
@@ -140,6 +183,8 @@ class JournalLineOut(BaseModel):
     # In the entry's own currency; zero unless the entry is in a foreign currency.
     foreign_debit: MoneyOut
     foreign_credit: MoneyOut
+    branch_id: int | None
+    department_id: int | None
 
 
 class JournalEntrySummaryOut(BaseModel):
@@ -241,3 +286,19 @@ class BalanceSheetOut(BaseModel):
     total_assets: MoneyOut
     total_liabilities: MoneyOut
     total_equity: MoneyOut
+
+
+# --- Opening balances ----------------------------------------------------------------
+
+
+class OpeningBalancesIn(BaseModel):
+    # The last day before the company starts keeping its books here.
+    as_of: date
+    lines: list[JournalLineIn] = Field(min_length=1, max_length=500)
+
+
+class OpeningBalancesOut(BaseModel):
+    # The entry that holds the opening balances, if they have been entered.
+    entry_id: int | None
+    entry_number: int | None
+    as_of: date | None

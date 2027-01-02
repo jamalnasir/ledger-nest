@@ -18,7 +18,7 @@ import { Link } from 'react-router'
 
 import { apiFetch } from '../../api/client.ts'
 import type { FiscalYear, Period, PeriodStatus } from '../../api/ledger-types.ts'
-import { roleAtLeast } from '../../api/types.ts'
+import { can } from '../../api/types.ts'
 import { FormError } from '../../components/FormError.tsx'
 import { formatDate, todayIso } from '../../utils/dates.ts'
 import { useOrganisation } from '../auth/auth-context.ts'
@@ -38,7 +38,7 @@ export function PeriodsPage() {
   const organisation = useOrganisation()
   const queryClient = useQueryClient()
   const key = useLedgerKey()
-  const isAdmin = roleAtLeast(organisation.role, 'admin')
+  const isAdmin = can(organisation, 'ledger', 'admin')
   const years = useFiscalYears()
   const accounts = useAccounts()
   const [locking, setLocking] = useState<Period | null>(null)

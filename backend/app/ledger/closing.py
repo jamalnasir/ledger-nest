@@ -63,7 +63,7 @@ def close_fiscal_year(
     if earlier is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, f"Close {earlier.name} first")
 
-    retained = session.get(Account, retained_earnings_account_id)
+    retained = session.scalar(select(Account).where(Account.id == retained_earnings_account_id))
     if retained is None:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, "Retained earnings account not found"

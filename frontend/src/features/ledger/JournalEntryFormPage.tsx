@@ -20,14 +20,21 @@ import { z } from 'zod'
 
 import { apiFetch } from '../../api/client.ts'
 import type { JournalEntry, LedgerAccount } from '../../api/ledger-types.ts'
-import { roleAtLeast } from '../../api/types.ts'
+import { can } from '../../api/types.ts'
 import { FormError } from '../../components/FormError.tsx'
 import { CURRENCIES } from '../../utils/currencies.ts'
 import { todayIso } from '../../utils/dates.ts'
 import { fromUnits, isAmount, toUnits } from '../../utils/decimal.ts'
 import { formatMoney } from '../../utils/money.ts'
 import { useOrganisation } from '../auth/auth-context.ts'
-import { postableAccounts, useAccounts, useLedgerKey } from './ledger-api.ts'
+import {
+  postableAccounts,
+  tagOptions,
+  useAccounts,
+  useBranches,
+  useDepartments,
+  useLedgerKey,
+} from './ledger-api.ts'
 
 const amount = z
   .string()
@@ -40,6 +47,8 @@ const lineSchema = z
     description: z.string().trim().max(255),
     debit: amount,
     credit: amount,
+    branch_id: z.string(),
+    department_id: z.string(),
   })
   .refine((line) => toUnits(line.debit) > 0n !== toUnits(line.credit) > 0n, {
     message: 'Enter a debit or a credit',
@@ -65,7 +74,14 @@ const schema = z
 
 type FormValues = z.infer<typeof schema>
 
-const BLANK_LINE = { account_id: '', description: '', debit: '', credit: '' }
+const BLANK_LINE = {
+  account_id: '',
+  description: '',
+  debit: '',
+  credit: '',
+  branch_id: '',
+  department_id: '',
+}
 const BLANK = { currency: '', exchange_rate: '' }
 
 function valuesFrom(entry: JournalEntry | undefined): FormValues {
@@ -91,6 +107,8 @@ function valuesFrom(entry: JournalEntry | undefined): FormValues {
       description: line.description ?? '',
       debit: shown(entry.currency ? line.foreign_debit : line.debit),
       credit: shown(entry.currency ? line.foreign_credit : line.credit),
+      branch_id: line.branch_id === null ? '' : String(line.branch_id),
+      department_id: line.department_id === null ? '' : String(line.department_id),
     })),
   }
 }
@@ -127,7 +145,7 @@ function EntryForm({ accounts, entry }: { accounts: LedgerAccount[]; entry?: Jou
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const key = useLedgerKey()
-  const canPost = roleAtLeast(organisation.role, 'accountant')
+  const canPost = can(organisation, 'ledger', 'post')
   // One key for the life of this form: pressing Save twice, or a retry after a dropped
   // connection, creates one entry and not two.
   const [idempotencyKey] = useState(() => crypto.randomUUID())
@@ -138,6 +156,9 @@ function EntryForm({ accounts, entry }: { accounts: LedgerAccount[]; entry?: Jou
   const debit = watched.reduce((sum, line) => sum + toUnits(line.debit ?? ''), 0n)
   const credit = watched.reduce((sum, line) => sum + toUnits(line.credit ?? ''), 0n)
   const balanced = debit === credit && debit > 0n
+  // The tag columns appear only for a company that has branches or departments.
+  const branches = useBranches().data ?? []
+  const departments = useDepartments().data ?? []
   const foreign = useWatch({ control: form.control, name: 'currency' })
   // The amounts on the form are in this currency.
   const currency = foreign || organisation.base_currency
@@ -163,6 +184,8 @@ function EntryForm({ accounts, entry }: { accounts: LedgerAccount[]; entry?: Jou
           description: line.description || null,
           debit: line.debit || '0',
           credit: line.credit || '0',
+          branch_id: line.branch_id ? Number(line.branch_id) : null,
+          department_id: line.department_id ? Number(line.department_id) : null,
         })),
       }
       if (!entry) {
@@ -241,6 +264,8 @@ function EntryForm({ accounts, entry }: { accounts: LedgerAccount[]; entry?: Jou
               <Table.Tr>
                 <Table.Th>Account</Table.Th>
                 <Table.Th>Note</Table.Th>
+                {branches.length > 0 && <Table.Th w={140}>Branch</Table.Th>}
+                {departments.length > 0 && <Table.Th w={140}>Department</Table.Th>}
                 <Table.Th w={140}>Debit</Table.Th>
                 <Table.Th w={140}>Credit</Table.Th>
                 <Table.Th w={40} />
@@ -264,6 +289,24 @@ function EntryForm({ accounts, entry }: { accounts: LedgerAccount[]; entry?: Jou
                       {...form.register(`lines.${index}.description`)}
                     />
                   </Table.Td>
+                  {branches.length > 0 && (
+                    <Table.Td>
+                      <NativeSelect
+                        aria-label={`Branch, line ${index + 1}`}
+                        data={tagOptions(branches, watched[index]?.branch_id ?? '', 'None')}
+                        {...form.register(`lines.${index}.branch_id`)}
+                      />
+                    </Table.Td>
+                  )}
+                  {departments.length > 0 && (
+                    <Table.Td>
+                      <NativeSelect
+                        aria-label={`Department, line ${index + 1}`}
+                        data={tagOptions(departments, watched[index]?.department_id ?? '', 'None')}
+                        {...form.register(`lines.${index}.department_id`)}
+                      />
+                    </Table.Td>
+                  )}
                   <Table.Td>
                     <TextInput
                       aria-label={`Debit, line ${index + 1}`}
@@ -294,7 +337,7 @@ function EntryForm({ accounts, entry }: { accounts: LedgerAccount[]; entry?: Jou
             </Table.Tbody>
             <Table.Tfoot>
               <Table.Tr>
-                <Table.Td colSpan={2}>
+                <Table.Td colSpan={2 + (branches.length > 0 ? 1 : 0) + (departments.length > 0 ? 1 : 0)}>
                   <Button variant="subtle" onClick={() => lines.append(BLANK_LINE)}>
                     Add line
                   </Button>

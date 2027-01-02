@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session, aliased
 from app.ledger.models import Account, AccountType
 from app.models import Base
 from app.tenancy.context import TenantContextError, bind_tenant, tenant_context
-from app.tenancy.models import Tenant
+from app.tenancy.models import Company, Tenant
 from app.tenancy.scoping import SKIP_TENANT_FILTER, TenantScoped
 
 
@@ -18,6 +18,11 @@ def tenants(session: Session) -> tuple[Tenant, Tenant]:
     second = Tenant(name="Second Co", slug="second")
     session.add_all([first, second])
     session.commit()
+
+    for tenant in (first, second):
+        with tenant_context(tenant.id):
+            session.add(Company(name=tenant.name))
+            session.commit()
 
     for tenant, code in ((first, "1000"), (second, "1000"), (second, "2000")):
         with tenant_context(tenant.id):

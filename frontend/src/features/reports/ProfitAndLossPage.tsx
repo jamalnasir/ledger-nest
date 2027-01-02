@@ -10,7 +10,7 @@ import { csvAmount, downloadCsv } from '../../utils/csv.ts'
 import { addDays, addYears, daysBetween, formatDate, todayIso } from '../../utils/dates.ts'
 import { formatMoney } from '../../utils/money.ts'
 import { useOrganisation } from '../auth/auth-context.ts'
-import { useLedgerKey } from '../ledger/ledger-api.ts'
+import { tagOptions, useBranches, useDepartments, useLedgerKey } from '../ledger/ledger-api.ts'
 import { mergeLines } from './report-lines.ts'
 import { ReportSection } from './ReportSection.tsx'
 
@@ -33,18 +33,23 @@ export function ProfitAndLossPage() {
   const [from, setFrom] = useState(() => `${todayIso().slice(0, 4)}-01-01`)
   const [to, setTo] = useState(todayIso)
   const [compare, setCompare] = useState<Compare>('none')
+  const [branchId, setBranchId] = useState('')
+  const [departmentId, setDepartmentId] = useState('')
+  const branches = useBranches().data ?? []
+  const departments = useDepartments().data ?? []
+  const tags = (branchId ? `&branch_id=${branchId}` : '') + (departmentId ? `&department_id=${departmentId}` : '')
   const valid = from !== '' && to !== '' && from <= to
   const earlier = valid ? comparisonDates(compare, from, to) : null
 
   const fetchReport = (start: string, end: string) =>
-    apiFetch<ProfitAndLoss>(`/ledger/profit-and-loss?date_from=${start}&date_to=${end}`)
+    apiFetch<ProfitAndLoss>(`/ledger/profit-and-loss?date_from=${start}&date_to=${end}${tags}`)
   const report = useQuery({
-    queryKey: key('profit-and-loss', from, to),
+    queryKey: key('profit-and-loss', from, to, tags),
     queryFn: () => fetchReport(from, to),
     enabled: valid,
   })
   const previous = useQuery({
-    queryKey: key('profit-and-loss', earlier?.[0], earlier?.[1]),
+    queryKey: key('profit-and-loss', earlier?.[0], earlier?.[1], tags),
     queryFn: () => fetchReport(earlier?.[0] ?? '', earlier?.[1] ?? ''),
     enabled: earlier !== null,
   })
@@ -99,6 +104,22 @@ export function ProfitAndLossPage() {
             error={from !== '' && to !== '' && from > to ? 'Before the start date' : undefined}
             onChange={(event) => setTo(event.currentTarget.value)}
           />
+          {branches.length > 0 && (
+            <NativeSelect
+              label="Branch"
+              value={branchId}
+              onChange={(event) => setBranchId(event.currentTarget.value)}
+              data={tagOptions(branches, branchId, 'All branches')}
+            />
+          )}
+          {departments.length > 0 && (
+            <NativeSelect
+              label="Department"
+              value={departmentId}
+              onChange={(event) => setDepartmentId(event.currentTarget.value)}
+              data={tagOptions(departments, departmentId, 'All departments')}
+            />
+          )}
           <NativeSelect
             label="Compare with"
             value={compare}

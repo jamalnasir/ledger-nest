@@ -11,7 +11,9 @@ from sqlalchemy.orm import Session
 
 from app.core.db import utcnow_seconds
 from app.ledger.accounts import has_children
+from app.ledger.approvals import check_post_limit, check_second_person
 from app.ledger.common import Actor, audit
+from app.ledger.dimensions import check_tags
 from app.ledger.documents import money_places, round_money
 from app.ledger.models import (
     Account,
@@ -30,7 +32,7 @@ from app.ledger.schemas import (
     JournalLineIn,
     JournalLineOut,
 )
-from app.tenancy.models import Tenant
+from app.tenancy.companies import company_currency
 
 JOURNAL_SEQUENCE = "journal_entry"
 # What `JournalEntry.source_type` can hold, with the words used for it in messages.
@@ -39,6 +41,7 @@ SOURCE_LABELS = {
     "customer_payment": "a customer payment",
     "bill": "a bill",
     "vendor_payment": "a vendor payment",
+    "opening_balance": "the opening balances",
 }
 
 
@@ -83,14 +86,14 @@ def _check_accounts_exist(session: Session, lines: list[JournalLineIn]) -> None:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, "One of the lines uses an unknown account"
         )
+    check_tags(session, {line.branch_id for line in lines}, {line.department_id for line in lines})
 
 
 def _currency(session: Session, tenant_id: int, body: JournalEntryIn) -> tuple[str | None, int]:
     """The entry's foreign currency (None for the organisation's own) and the number of
     decimal places amounts in the organisation's currency are rounded to.
     """
-    tenant = session.get(Tenant, tenant_id)
-    base = tenant.base_currency if tenant else "USD"
+    base = company_currency(session)
     if body.currency is None or body.currency == base:
         return None, money_places(base)
     if body.exchange_rate is None:
@@ -115,6 +118,8 @@ def _build_lines(
                 description=line.description or None,
                 debit=line.debit,
                 credit=line.credit,
+                branch_id=line.branch_id,
+                department_id=line.department_id,
             )
             for number, line in enumerate(lines, start=1)
         ]
@@ -127,6 +132,8 @@ def _build_lines(
             credit=round_money(line.credit * rate, places),
             foreign_debit=line.debit,
             foreign_credit=line.credit,
+            branch_id=line.branch_id,
+            department_id=line.department_id,
         )
         for number, line in enumerate(lines, start=1)
     ]
@@ -244,6 +251,12 @@ def post_entry(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             f"The entry does not balance: debits are {debit:.2f} and credits are {credit:.2f}",
         )
+    if not closing:
+        check_post_limit(session, actor, debit)
+        # Entries made by a document are checked there, against who prepared the
+        # document; a reversal is one step and has no separate preparer.
+        if entry.source_type is None and entry.reverses_id is None:
+            check_second_person(session, actor, entry.created_by_id, "entry")
 
     account_ids = {line.account_id for line in entry.lines}
     checked: list[Account] = []
@@ -329,7 +342,8 @@ def reverse_entry(
             status.HTTP_409_CONFLICT,
             "This is a year-end closing entry. Reopen the financial year to undo it.",
         )
-    if entry.source_type is not None and not document:
+    # Opening balances are undone by reversing them; other documents are voided.
+    if entry.source_type not in (None, "opening_balance") and not document:
         raise HTTPException(
             status.HTTP_409_CONFLICT,
             f"This entry was posted by {SOURCE_LABELS.get(entry.source_type, 'a document')}. "
@@ -349,7 +363,7 @@ def reverse_entry(
         reference=entry.reference,
         reverses_id=entry.id,
         closes_fiscal_year_id=entry.closes_fiscal_year_id,
-        source_type=entry.source_type,
+        source_type=None if entry.source_type == "opening_balance" else entry.source_type,
         source_id=entry.source_id,
         # A reversal cancels the original at the original's rate, whatever today's is.
         currency=entry.currency,
@@ -364,6 +378,8 @@ def reverse_entry(
                 credit=line.debit,
                 foreign_debit=line.foreign_credit,
                 foreign_credit=line.foreign_debit,
+                branch_id=line.branch_id,
+                department_id=line.department_id,
             )
             for line in entry.lines
         ],
@@ -419,6 +435,8 @@ def to_entry_out(session: Session, entry: JournalEntry) -> JournalEntryOut:
                 credit=line.credit,
                 foreign_debit=line.foreign_debit,
                 foreign_credit=line.foreign_credit,
+                branch_id=line.branch_id,
+                department_id=line.department_id,
             )
             for line in entry.lines
         ],

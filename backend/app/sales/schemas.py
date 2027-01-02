@@ -89,6 +89,9 @@ class InvoiceIn(BaseModel):
     due_date: date | None = None
     reference: Reference | None = None
     notes: Notes | None = None
+    # Optional tags for reports; they go on every line of the journal entry.
+    branch_id: int | None = None
+    department_id: int | None = None
     lines: list[InvoiceLineIn] = Field(min_length=1, max_length=200)
 
     @model_validator(mode="after")
@@ -147,6 +150,8 @@ class InvoiceSummaryOut(BaseModel):
     invoice_date: date
     due_date: date
     reference: str | None
+    branch_id: int | None
+    department_id: int | None
     subtotal: MoneyOut
     tax_total: MoneyOut
     total: MoneyOut

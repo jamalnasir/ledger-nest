@@ -15,7 +15,7 @@ import { Link } from 'react-router'
 
 import { apiFetch } from '../../api/client.ts'
 import type { JournalPage } from '../../api/ledger-types.ts'
-import { roleAtLeast } from '../../api/types.ts'
+import { can } from '../../api/types.ts'
 import { FormError } from '../../components/FormError.tsx'
 import { formatDate } from '../../utils/dates.ts'
 import { formatMoney } from '../../utils/money.ts'
@@ -61,7 +61,7 @@ export function JournalListPage() {
             { value: 'draft', label: 'Drafts' },
           ]}
         />
-        {roleAtLeast(organisation.role, 'clerk') && (
+        {can(organisation, 'ledger', 'draft') && (
           <Button component={Link} to="/ledger/entries/new">
             New entry
           </Button>

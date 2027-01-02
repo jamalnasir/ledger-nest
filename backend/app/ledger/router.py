@@ -1,20 +1,23 @@
 from datetime import date
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Header, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 from app.audit.service import RequestInfo, RequestInfoDep
 from app.core.db import utcnow
-from app.ledger import accounts, closing, journals, periods, reports
+from app.ledger import accounts, closing, dimensions, journals, numbering, opening, periods, reports
 from app.ledger.common import Actor
-from app.ledger.models import EntryStatus
+from app.ledger.models import Branch, Department, EntryStatus
 from app.ledger.schemas import (
     AccountCreateIn,
     AccountLedgerOut,
     AccountOut,
     AccountUpdateIn,
     BalanceSheetOut,
+    DimensionIn,
+    DimensionOut,
     FiscalYearCloseIn,
     FiscalYearCreateIn,
     FiscalYearOut,
@@ -22,25 +25,37 @@ from app.ledger.schemas import (
     JournalEntryIn,
     JournalEntryOut,
     JournalPageOut,
+    NumberingIn,
+    NumberingOut,
+    OpeningBalancesIn,
+    OpeningBalancesOut,
     PeriodOut,
     ProfitAndLossOut,
     ReverseIn,
     TrialBalanceOut,
 )
-from app.tenancy.deps import (
-    AccountantAccess,
-    AdminAccess,
-    ClerkAccess,
-    TenantAccess,
-    TenantAccessDep,
-)
-from app.tenancy.models import Role
+from app.tenancy.deps import TenantAccess, require_level
+from app.tenancy.models import Level
 
 router = APIRouter(prefix="/ledger", tags=["general ledger"])
 
+# What a member needs in this module: to read, to prepare records, to post, to administer.
+TenantAccessDep = Annotated[TenantAccess, Depends(require_level("ledger", Level.VIEW))]
+ClerkAccess = Annotated[TenantAccess, Depends(require_level("ledger", Level.DRAFT))]
+AccountantAccess = Annotated[TenantAccess, Depends(require_level("ledger", Level.POST))]
+AdminAccess = Annotated[TenantAccess, Depends(require_level("ledger", Level.ADMIN))]
+# The financial statements are read with the reports module's permission.
+ReportsAccess = Annotated[TenantAccess, Depends(require_level("reports", Level.VIEW))]
+
 
 def _actor(access: TenantAccess, info: RequestInfo) -> Actor:
-    return Actor(tenant_id=access.tenant.id, user_id=access.user.id, info=info)
+    return Actor(
+        tenant_id=access.tenant.id,
+        company_id=access.company.id,
+        user_id=access.user.id,
+        info=info,
+        post_limit=access.post_limit,
+    )
 
 
 # --- Chart of accounts ---------------------------------------------------------------
@@ -155,10 +170,8 @@ def change_period(
 
 
 def _require_accountant(access: TenantAccess) -> None:
-    if not access.role.at_least(Role.ACCOUNTANT):
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN, "Posting needs the accountant role or higher"
-        )
+    if access.level("ledger") < Level.POST:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Your role does not let you post")
 
 
 @router.get("/journal-entries", response_model=JournalPageOut)
@@ -291,26 +304,125 @@ def reverse_journal_entry(
 
 
 @router.get("/trial-balance", response_model=TrialBalanceOut)
-def get_trial_balance(access: TenantAccessDep, as_of: date | None = None) -> TrialBalanceOut:
+def get_trial_balance(access: ReportsAccess, as_of: date | None = None) -> TrialBalanceOut:
     """Account balances from all entries posted up to `as_of` (today if left out)."""
     return reports.trial_balance(access.session, as_of or utcnow().date())
 
 
 @router.get("/profit-and-loss", response_model=ProfitAndLossOut)
 def get_profit_and_loss(
-    access: TenantAccessDep, date_from: date | None = None, date_to: date | None = None
+    access: ReportsAccess,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    branch_id: int | None = None,
+    department_id: int | None = None,
 ) -> ProfitAndLossOut:
-    """Income, expenses and profit between two dates (this calendar year so far if left out)."""
+    """Income, expenses and profit between two dates (this calendar year so far if left
+    out), for the whole company or for one branch or department.
+    """
     today = utcnow().date()
     start, end = date_from or date(today.year, 1, 1), date_to or today
     if start > end:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, "The start date is after the end date"
         )
-    return reports.profit_and_loss(access.session, start, end)
+    return reports.profit_and_loss(
+        access.session, start, end, branch_id=branch_id, department_id=department_id
+    )
 
 
 @router.get("/balance-sheet", response_model=BalanceSheetOut)
-def get_balance_sheet(access: TenantAccessDep, as_of: date | None = None) -> BalanceSheetOut:
+def get_balance_sheet(access: ReportsAccess, as_of: date | None = None) -> BalanceSheetOut:
     """Assets, liabilities and equity on `as_of` (today if left out)."""
     return reports.balance_sheet(access.session, as_of or utcnow().date())
+
+
+# --- Branches and departments --------------------------------------------------------
+
+
+def _dimension_routes(path: str, model: dimensions.Dimension) -> None:
+    """The same five routes for branches and for departments."""
+
+    @router.get(f"/{path}", response_model=list[DimensionOut], name=f"list_{path}")
+    def list_rows(access: TenantAccessDep) -> list[DimensionOut]:
+        return dimensions.list_all(access.session, model)
+
+    @router.post(
+        f"/{path}",
+        response_model=DimensionOut,
+        status_code=status.HTTP_201_CREATED,
+        name=f"create_{path}",
+    )
+    def create_row(
+        body: DimensionIn, access: AccountantAccess, info: RequestInfoDep
+    ) -> DimensionOut:
+        created = dimensions.create(access.session, _actor(access, info), model, body)
+        access.session.commit()
+        return created
+
+    @router.put(f"/{path}/{{row_id}}", response_model=DimensionOut, name=f"update_{path}")
+    def update_row(
+        row_id: int, body: DimensionIn, access: AccountantAccess, info: RequestInfoDep
+    ) -> DimensionOut:
+        updated = dimensions.update(access.session, _actor(access, info), model, row_id, body)
+        access.session.commit()
+        return updated
+
+    @router.delete(
+        f"/{path}/{{row_id}}", status_code=status.HTTP_204_NO_CONTENT, name=f"delete_{path}"
+    )
+    def delete_row(row_id: int, access: AccountantAccess, info: RequestInfoDep) -> None:
+        dimensions.delete(access.session, _actor(access, info), model, row_id)
+        access.session.commit()
+
+
+_dimension_routes("branches", Branch)
+_dimension_routes("departments", Department)
+
+
+# --- Document numbers ----------------------------------------------------------------
+
+
+@router.get("/numbering", response_model=list[NumberingOut])
+def get_numbering(access: TenantAccessDep) -> list[NumberingOut]:
+    """How each kind of document is numbered in this company."""
+    return numbering.list_numbering(access.session)
+
+
+@router.put("/numbering", response_model=list[NumberingOut])
+def put_numbering(
+    body: list[NumberingIn], access: AdminAccess, info: RequestInfoDep
+) -> list[NumberingOut]:
+    updated = numbering.update_numbering(access.session, _actor(access, info), body)
+    access.session.commit()
+    return updated
+
+
+# --- Opening balances ----------------------------------------------------------------
+
+
+def _opening_out(session: Session) -> OpeningBalancesOut:
+    entries = opening.existing(session)
+    entry = entries[0] if entries else None
+    return OpeningBalancesOut(
+        entry_id=entry.id if entry else None,
+        entry_number=entry.number if entry else None,
+        as_of=entry.entry_date if entry else None,
+    )
+
+
+@router.get("/opening-balances", response_model=OpeningBalancesOut)
+def get_opening_balances(access: TenantAccessDep) -> OpeningBalancesOut:
+    return _opening_out(access.session)
+
+
+@router.post(
+    "/opening-balances", response_model=OpeningBalancesOut, status_code=status.HTTP_201_CREATED
+)
+def post_opening_balances(
+    body: OpeningBalancesIn, access: AccountantAccess, info: RequestInfoDep
+) -> OpeningBalancesOut:
+    """Enters what every account held when the company started keeping its books here."""
+    opening.post_opening_balances(access.session, _actor(access, info), body)
+    access.session.commit()
+    return _opening_out(access.session)

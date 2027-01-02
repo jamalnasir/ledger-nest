@@ -16,7 +16,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 
 import { apiFetch } from '../../api/client.ts'
 import type { Bill } from '../../api/purchases-types.ts'
-import { roleAtLeast } from '../../api/types.ts'
+import { can } from '../../api/types.ts'
 import { FormError } from '../../components/FormError.tsx'
 import { formatDate } from '../../utils/dates.ts'
 import { fromUnits, toUnits } from '../../utils/decimal.ts'
@@ -43,8 +43,8 @@ export function BillPage() {
   const refresh = useRefreshPurchases()
   const accounts = useAccounts()
   const path = `/purchases/bills/${billId}`
-  const isClerk = roleAtLeast(organisation.role, 'clerk')
-  const isAccountant = roleAtLeast(organisation.role, 'accountant')
+  const isClerk = can(organisation, 'purchases', 'draft')
+  const isAccountant = can(organisation, 'purchases', 'post')
   const [dialog, setDialog] = useState<'void' | 'delete' | null>(null)
 
   const bill = useQuery({

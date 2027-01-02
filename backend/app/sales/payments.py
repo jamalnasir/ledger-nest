@@ -9,9 +9,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.db import utcnow_seconds
-from app.ledger import journals
+from app.ledger import journals, numbering
 from app.ledger.common import Actor, audit
-from app.ledger.documents import document_label
 from app.ledger.models import Account, AccountType, JournalEntry, JournalLine
 from app.sales.customers import get_customer
 from app.sales.invoices import check_allocations, invoice_label
@@ -31,7 +30,7 @@ ZERO = Decimal(0)
 
 
 def payment_label(payment: CustomerPayment) -> str:
-    return document_label("PAY", payment.number)
+    return numbering.label(PAYMENT_SEQUENCE, payment.number, payment)
 
 
 def request_hash(body: PaymentIn) -> str:

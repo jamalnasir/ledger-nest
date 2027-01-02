@@ -11,9 +11,11 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.db import utcnow_seconds
 from app.core.mail import Attachment, Email
-from app.ledger import journals
+from app.ledger import journals, numbering
+from app.ledger.approvals import check_second_person
 from app.ledger.common import Actor, audit
-from app.ledger.documents import document_label, round_money, tenant_money_places
+from app.ledger.dimensions import check_tags
+from app.ledger.documents import round_money, tenant_money_places
 from app.ledger.models import Account, AccountType, JournalEntry, JournalLine
 from app.sales.customers import get_customer
 from app.sales.models import (
@@ -28,7 +30,7 @@ from app.sales.models import (
     PaymentStatus,
     TaxRate,
 )
-from app.sales.pdf import document_number, invoice_pdf
+from app.sales.pdf import invoice_pdf
 from app.sales.schemas import (
     InvoiceCreateIn,
     InvoiceCreditOut,
@@ -40,7 +42,7 @@ from app.sales.schemas import (
     InvoiceSummaryOut,
 )
 from app.sales.settings import receivable_account
-from app.tenancy.models import Tenant
+from app.tenancy.companies import active_company
 
 SOURCE_TYPE = "invoice"
 ZERO = Decimal(0)
@@ -52,7 +54,7 @@ KINDS: dict[InvoiceKind, tuple[str, str, str]] = {
 
 
 def invoice_label(invoice: Invoice) -> str:
-    return document_label(KINDS[invoice.kind][1], invoice.number)
+    return numbering.label(KINDS[invoice.kind][0], invoice.number, invoice)
 
 
 def _noun(invoice: Invoice) -> str:
@@ -240,6 +242,9 @@ def _apply(session: Session, actor: Actor, invoice: Invoice, body: InvoiceIn, *,
         invoice.due_date = body.invoice_date  # nothing falls due on a credit note
     invoice.reference = body.reference or None
     invoice.notes = body.notes or None
+    check_tags(session, {body.branch_id}, {body.department_id})
+    invoice.branch_id = body.branch_id
+    invoice.department_id = body.department_id
     if new:
         session.add(invoice)
     else:
@@ -289,6 +294,7 @@ def post_invoice(session: Session, actor: Actor, invoice: Invoice) -> Invoice:
     noun = _noun(invoice)
     if invoice.status is not InvoiceStatus.DRAFT:
         raise HTTPException(status.HTTP_409_CONFLICT, f"This {noun} is already posted")
+    check_second_person(session, actor, invoice.created_by_id, noun)
     if invoice.total <= 0:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -340,6 +346,9 @@ def post_invoice(session: Session, actor: Actor, invoice: Invoice) -> Invoice:
             ),
         ],
     )
+    for journal_line in entry.lines:
+        journal_line.branch_id = invoice.branch_id
+        journal_line.department_id = invoice.department_id
     session.add(entry)
     session.flush()
     journals.post_entry(session, actor, entry)
@@ -496,6 +505,8 @@ def _summary_fields(invoice: Invoice, customer_name: str, paid: Decimal, credite
         "invoice_date": invoice.invoice_date,
         "due_date": invoice.due_date,
         "reference": invoice.reference,
+        "branch_id": invoice.branch_id,
+        "department_id": invoice.department_id,
         "subtotal": invoice.subtotal,
         "tax_total": invoice.tax_total,
         "total": invoice.total,
@@ -658,13 +669,11 @@ def open_invoices(session: Session, customer_id: int) -> list[InvoiceSummaryOut]
 
 def render_pdf(session: Session, actor: Actor, invoice: Invoice) -> tuple[str, bytes]:
     """The document as a PDF file: its file name and its bytes."""
-    tenant = session.get(Tenant, actor.tenant_id)
+    company = active_company(session)
     customer = get_customer(session, invoice.customer_id)
     out = to_invoice_out(session, invoice)
-    content = invoice_pdf(
-        out, customer, tenant.name if tenant else "", tenant.base_currency if tenant else "USD"
-    )
-    return f"{document_number(out)}.pdf", content
+    number = "Draft" if invoice.number is None else invoice_label(invoice)
+    return f"{number}.pdf", invoice_pdf(out, customer, company, number)
 
 
 def prepare_email(
@@ -687,9 +696,9 @@ def prepare_email(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             f"{customer.name} has no email address. Add one, or enter an address to send to.",
         )
-    tenant = session.get(Tenant, actor.tenant_id)
-    organisation = tenant.name if tenant else "us"
-    currency = tenant.base_currency if tenant else ""
+    company = active_company(session)
+    organisation = company.legal_name or company.name
+    currency = company.base_currency
     filename, content = render_pdf(session, actor, invoice)
     label = invoice_label(invoice)
     paragraphs = [f"Hello {customer.name},"]

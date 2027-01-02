@@ -6,6 +6,7 @@ import { todayIso } from '../../utils/dates.ts'
 import { toUnits } from '../../utils/decimal.ts'
 import { useOrganisation } from '../auth/auth-context.ts'
 import { useLedgerKey } from '../ledger/ledger-api.ts'
+import { documentLabel } from '../../utils/numbering.ts'
 
 /** Query keys start with the organisation, so one organisation's data is never shown in another. */
 export function usePurchasesKey(): (...parts: unknown[]) => unknown[] {
@@ -37,12 +38,8 @@ export function useVendors() {
   })
 }
 
-function documentLabel(prefix: string, number: number | null): string {
-  return number === null ? 'Draft' : `${prefix}-${String(number).padStart(4, '0')}`
-}
-
 export function billLabel(bill: { number: number | null; kind?: BillKind }): string {
-  return documentLabel(bill.kind === 'vendor_credit' ? 'VC' : 'BILL', bill.number)
+  return documentLabel(bill.kind === 'vendor_credit' ? 'vendor_credit' : 'bill', bill.number)
 }
 
 /** "bill" or "vendor credit", for headings and messages. */
@@ -51,7 +48,7 @@ export function kindName(kind: BillKind): string {
 }
 
 export function paymentLabel(payment: { number: number | null }): string {
-  return documentLabel('VPAY', payment.number)
+  return documentLabel('vendor_payment', payment.number)
 }
 
 /** How a bill is shown in lists: its status, or how far along payment is. */

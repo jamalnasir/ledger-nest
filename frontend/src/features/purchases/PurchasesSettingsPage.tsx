@@ -4,7 +4,7 @@ import { Link } from 'react-router'
 
 import { apiFetch } from '../../api/client.ts'
 import type { PurchaseSettings } from '../../api/purchases-types.ts'
-import { roleAtLeast } from '../../api/types.ts'
+import { can } from '../../api/types.ts'
 import { FormError } from '../../components/FormError.tsx'
 import { useOrganisation } from '../auth/auth-context.ts'
 import { postableAccounts, useAccounts } from '../ledger/ledger-api.ts'
@@ -12,7 +12,7 @@ import { usePurchasesKey, useRefreshPurchases } from './purchases-api.ts'
 
 export function PurchasesSettingsPage() {
   const organisation = useOrganisation()
-  const canEdit = roleAtLeast(organisation.role, 'accountant')
+  const canEdit = can(organisation, 'purchases', 'post')
   const key = usePurchasesKey()
   const refresh = useRefreshPurchases()
   const accounts = useAccounts()

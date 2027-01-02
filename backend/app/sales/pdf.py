@@ -8,16 +8,10 @@ from fpdf.enums import XPos, YPos
 from app.ledger.documents import money_places
 from app.sales.models import Customer, InvoiceKind, InvoiceStatus
 from app.sales.schemas import InvoiceOut
+from app.tenancy.models import Company
 
 _GREY = (110, 110, 110)
 _TITLES = {InvoiceKind.INVOICE: "Invoice", InvoiceKind.CREDIT_NOTE: "Credit note"}
-_PREFIXES = {InvoiceKind.INVOICE: "INV", InvoiceKind.CREDIT_NOTE: "CN"}
-
-
-def document_number(invoice: InvoiceOut) -> str:
-    if invoice.number is None:
-        return "Draft"
-    return f"{_PREFIXES[invoice.kind]}-{invoice.number:04d}"
 
 
 def _text(value: str) -> str:
@@ -25,10 +19,9 @@ def _text(value: str) -> str:
     return value.encode("latin-1", errors="replace").decode("latin-1")
 
 
-def invoice_pdf(
-    invoice: InvoiceOut, customer: Customer, organisation_name: str, currency: str
-) -> bytes:
+def invoice_pdf(invoice: InvoiceOut, customer: Customer, company: Company, number: str) -> bytes:
     """One A4 page (more if there are many lines): who, what, and what is owed."""
+    currency = company.base_currency
     places = money_places(currency)
 
     def money(amount: Decimal) -> str:
@@ -48,14 +41,23 @@ def invoice_pdf(
         pdf.set_text_color(*(_GREY if grey else (0, 0, 0)))
         pdf.multi_cell(width, size * 0.5, _text(text), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
-    line(organisation_name, size=16, style="B")
+    line(company.legal_name or company.name, size=16, style="B")
+    seller = [
+        company.address,
+        " ".join(part for part in (company.city, company.country) if part),
+        company.tax_number and f"Tax registration number: {company.tax_number}",
+        " | ".join(part for part in (company.phone, company.email, company.website) if part),
+    ]
+    for detail in seller:
+        if detail:
+            line(detail, size=9, grey=True)
     pdf.ln(4)
     title = _TITLES[invoice.kind]
     if invoice.status is InvoiceStatus.DRAFT:
         title += " (draft)"
     elif invoice.status is InvoiceStatus.VOID:
         title += " (void)"
-    line(f"{title} {document_number(invoice)}", size=13, style="B")
+    line(f"{title} {number}", size=13, style="B")
     details = [f"Date: {invoice.invoice_date:%d %B %Y}"]
     if invoice.kind is InvoiceKind.INVOICE:
         details.append(f"Due: {invoice.due_date:%d %B %Y}")

@@ -4,13 +4,13 @@ from app.auth.security import hash_password, verify_password
 
 
 def test_liveness(client: TestClient) -> None:
-    response = client.get("/api/health")
+    response = client.get("/api/v1/health")
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
 
 
 def test_readiness_checks_the_database(client: TestClient) -> None:
-    response = client.get("/api/health/ready")
+    response = client.get("/api/v1/health/ready")
     assert response.status_code == 200
     assert response.json()["database"] == "ok"
 

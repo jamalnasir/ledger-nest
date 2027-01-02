@@ -106,11 +106,11 @@ table {
 }
 
 .ln-nav-sub {
-  border-left: 2px solid transparent;
+  border-inline-start: 2px solid transparent;
   border-radius: 0;
   color: var(--ln-muted);
   font-size: 0.8125rem;
-  margin-left: 18px;
+  margin-inline-start: 18px;
   padding: 5px 12px;
 }
 
@@ -121,7 +121,7 @@ table {
 
 .ln-nav-sub[data-active] {
   background: transparent;
-  border-left-color: var(--mantine-color-orange-6);
+  border-inline-start-color: var(--mantine-color-orange-6);
   color: var(--mantine-color-orange-6);
 }
 
