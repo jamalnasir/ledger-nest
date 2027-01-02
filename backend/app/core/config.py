@@ -46,6 +46,22 @@ class Settings(BaseSettings):
     # The address people open the app at; links in emails start with it.
     app_url: str = "http://localhost:8080"
 
+    # AI features are off unless a provider is named here, and then only for the
+    # companies whose admin has allowed them. They send what they read (a bill, line
+    # descriptions, bank lines, account names) to that provider.
+    # A company's admin can connect a provider with the company's own key, in the app.
+    # What is set here is the server's own provider, used by companies that have none:
+    #   "none"       no provider of the server's.
+    #   "anthropic"  Claude; the key is read from ANTHROPIC_API_KEY.
+    #   "openai", "gemini", "deepseek"   the key is AI_API_KEY, and AI_MODEL must be set.
+    #   "fake"       a stand-in that calls nobody, for tests and for trying the screens.
+    ai_provider: Literal["none", "anthropic", "openai", "gemini", "deepseek", "fake"] = "none"
+    # Empty: Claude's default model. The other providers have no default.
+    ai_model: str = ""
+    ai_api_key: SecretStr = SecretStr("")
+    # The largest document that is sent to be read.
+    ai_max_document_mb: int = 8
+
 
 @lru_cache
 def get_settings() -> Settings:

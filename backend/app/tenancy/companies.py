@@ -70,6 +70,7 @@ def add_company(session: Session, tenant: Tenant, body: CompanyIn) -> Company:
         tenant_id=tenant.id,
         base_currency=body.base_currency,
         require_second_person=body.require_second_person,
+        ai_enabled=body.ai_enabled,
     )
     _apply_profile(company, body)
     session.add(company)
@@ -103,6 +104,7 @@ def update_company(
     before = company.name
     company.is_active = body.is_active
     company.require_second_person = body.require_second_person
+    company.ai_enabled = body.ai_enabled
     _apply_profile(company, body)
     session.flush()
     record_audit(

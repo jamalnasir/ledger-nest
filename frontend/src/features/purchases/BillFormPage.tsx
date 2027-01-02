@@ -16,7 +16,7 @@ import {
 } from '@mantine/core'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useFieldArray, useForm, useWatch } from 'react-hook-form'
-import { Link, useNavigate, useParams } from 'react-router'
+import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import { z } from 'zod'
 
 import { apiFetch } from '../../api/client.ts'
@@ -163,6 +163,7 @@ function BillForm({ kind, accounts, vendors, taxRates, bill }: FormProps) {
   // The item column appears only for a company that has items.
   const items = useItems().data ?? []
   const shown = (value: string) => fromUnits(toUnits(value))
+  const prefill = (useLocation().state as { prefill?: Partial<FormValues> } | null)?.prefill
 
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
@@ -195,6 +196,9 @@ function BillForm({ kind, accounts, vendors, taxRates, bill }: FormProps) {
           department_id: '',
           prices_include_tax: false,
           lines: [blankLine],
+          // What another page worked out, such as a document that was read: a start
+          // to check and change, like anything typed here.
+          ...prefill,
         },
   })
   const lines = useFieldArray({ control: form.control, name: 'lines' })

@@ -49,6 +49,7 @@ export const navigation: NavigationItem[] = [
       { path: '/purchases', label: 'Bills' },
       { path: '/purchases/orders', label: 'Purchase orders' },
       { path: '/purchases/expenses', label: 'Expenses' },
+      { path: '/purchases/read', label: 'Read a document' },
       { path: '/purchases/vendors', label: 'Vendors' },
       { path: '/purchases/payments', label: 'Payments made' },
       { path: '/purchases/settings', label: 'Settings' },
@@ -106,6 +107,12 @@ export const settingsNavigation: NavigationItem[] = [
     path: '/settings/roles',
     label: 'Roles',
     summary: 'Roles of your own, with a level for each part of the application.',
+    minimumRole: 'admin',
+  },
+  {
+    path: '/settings/ai',
+    label: 'AI',
+    summary: 'Connect an AI provider, allow it for the company, and see what it was asked.',
     minimumRole: 'admin',
   },
   {

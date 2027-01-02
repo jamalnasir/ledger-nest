@@ -8,9 +8,6 @@
 Open-source, multi-tenant double-entry accounting system, built with FastAPI, MySQL and React,
 and run with Docker Compose.
 
-> **Status: early development.** The modules on the roadmap are built, but the project is
-> young and has not been audited. Do not use it for real books yet.
-
 ## What is here today
 
 - FastAPI service with health checks, settings, and Alembic migrations
@@ -77,6 +74,14 @@ and run with Docker Compose.
   - a tax report by rate for any dates, which agrees with the ledger
   - invoices show tax for each percentage, and can be downloaded as an electronic invoice
     (UBL 2.1, laid out after EN 16931)
+- AI, off until it is connected and allowed: it only proposes, a person checks and saves,
+  and every call is recorded
+  - each company can connect Claude, OpenAI, Gemini or DeepSeek with its own key, stored
+    encrypted; or the server can provide one
+  - reads a vendor's bill or a receipt into a draft bill or expense to check
+  - warns when a document looks like one already in the books
+  - suggests accounts for expense lines, and what a bank statement line is
+  - an admin sees what was asked, by whom, of which model
 - Banking:
   - bank accounts linked to ledger accounts
   - statement import from CSV, with lines imported before skipped
@@ -139,6 +144,7 @@ stack sends email to Mailpit, at <http://localhost:8025>.
 | `backend/app/purchases` | Vendors, purchase orders, bills, expenses, payments made, aged payables |
 | `backend/app/banking` | Bank accounts, statement import, matching, reconciliation |
 | `backend/app/reports` | Cash flow statement and the dashboard |
+| `backend/app/ai` | AI providers, the features that use them, and the record of every call |
 | `backend/app/items` | Products and services, and the report of what was sold and bought |
 | `backend/app/tax` | Tax calculation, country presets, tax report, electronic invoices |
 | `backend/alembic` | Database migrations |
@@ -162,10 +168,26 @@ Companies inside an organisation are kept apart the same way: every table that h
 carries a `company_id`, and queries are filtered to the company being worked in. A request
 names it with the `X-Company-Id` header; without one, the member's first company is used.
 
+## AI features
+
+AI is off by default. To use it, an admin connects a provider under Settings, AI, with the
+company's own API key, and allows AI for the company. The server can also provide one for
+every company: set `AI_PROVIDER` in `.env` (see `.env.example`).
+
+What the features read is sent to that provider: the bills and receipts that are uploaded,
+line descriptions, bank statement lines, and the names of accounts, tax rates and vendors.
+Uploaded files are not kept by LedgerNest. Nothing the AI returns is saved by itself: it
+is shown as a proposal, checked against the company's own records, and a person saves it
+through the usual forms.
+
+The provider code has tests for the request each provider is sent, but it has not been
+run against the live services in this repository's CI, which has no keys. Use "Test the
+connection" after connecting one.
+
 ## Browser tests
 
 The tests in `frontend/e2e` drive a real browser against a running stack with
-`DEMO_MODE=true`:
+`DEMO_MODE=true` and `AI_PROVIDER=fake`:
 
 ```
 docker compose up -d --build
@@ -195,6 +217,8 @@ Done:
    country presets, tax report, electronic invoices
 
 9. Everyday transactions: products and services, quotations, expenses
+10. First AI features: reading bills and receipts, account and bank match suggestions,
+    duplicate warnings, with a choice of provider
 
 Not built yet:
 

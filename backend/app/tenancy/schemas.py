@@ -33,6 +33,7 @@ class CompanyOut(BaseModel):
     website: str | None
     is_active: bool
     require_second_person: bool
+    ai_enabled: bool = False
     # Prefix and digits of each kind of document's numbers, for showing them.
     number_formats: dict[str, dict[str, Any]] = {}
 
@@ -61,6 +62,8 @@ class CompanyIn(BaseModel):
     is_active: bool = True
     # The person who prepared a document cannot be the one who posts it.
     require_second_person: bool = False
+    # Allows AI features, which send what they read to the server's AI provider.
+    ai_enabled: bool = False
 
 
 class OrganisationOut(BaseModel):

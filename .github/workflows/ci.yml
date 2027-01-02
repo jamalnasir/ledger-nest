@@ -102,6 +102,7 @@ jobs:
           MYSQL_ROOT_PASSWORD=$(openssl rand -hex 16)
           SECRET_KEY=$(openssl rand -hex 32)
           DEMO_MODE=true
+          AI_PROVIDER=fake
           EOF
       - run: docker compose up -d --build
       - name: Wait for the app

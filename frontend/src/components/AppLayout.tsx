@@ -42,6 +42,7 @@ import {
   IconPackage,
   IconLock,
   IconShieldLock,
+  IconSparkles,
   IconUsers,
   type Icon,
 } from '@tabler/icons-react'
@@ -75,6 +76,7 @@ const ICONS: Record<string, Icon> = {
   '/settings/roles': IconShieldLock,
   '/settings/numbering': IconHash,
   '/settings/security': IconLock,
+  '/settings/ai': IconSparkles,
   '/settings/audit-log': IconHistory,
 }
 

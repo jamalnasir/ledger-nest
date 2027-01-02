@@ -16,7 +16,7 @@ import {
 import { useMutation } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useFieldArray, useForm, useWatch } from 'react-hook-form'
-import { Link, useNavigate } from 'react-router'
+import { Link, useLocation, useNavigate } from 'react-router'
 import { z } from 'zod'
 
 import { apiFetch } from '../../api/client.ts'
@@ -35,6 +35,8 @@ import {
   toUnits,
 } from '../../utils/decimal.ts'
 import { formatMoney } from '../../utils/money.ts'
+import type { AccountSuggestion } from '../../api/ai-types.ts'
+import { useAiStatus } from '../ai/ai-api.ts'
 import { useOrganisation } from '../auth/auth-context.ts'
 import {
   postableAccounts,
@@ -111,6 +113,9 @@ function ExpenseForm({ accounts, vendors, taxRates }: FormProps) {
   const branches = useBranches().data ?? []
   const departments = useDepartments().data ?? []
 
+  const prefill = (useLocation().state as { prefill?: Partial<FormValues> } | null)?.prefill
+  const ai = useAiStatus().data
+
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
     defaultValues: {
@@ -125,6 +130,8 @@ function ExpenseForm({ accounts, vendors, taxRates }: FormProps) {
       department_id: '',
       prices_include_tax: true,
       lines: [blankLine],
+      // What a document that was read proposed: a start to check and change.
+      ...prefill,
     },
   })
   const lines = useFieldArray({ control: form.control, name: 'lines' })
@@ -176,13 +183,36 @@ function ExpenseForm({ accounts, vendors, taxRates }: FormProps) {
       await navigate(`/purchases/expenses/${saved.id}`)
     },
   })
+  // Asks AI for an account for each line that has a description and no account yet.
+  const suggest = useMutation({
+    mutationFn: async () => {
+      const values = form.getValues('lines')
+      const wanted = values
+        .map((line, index) => ({ index, description: line.description.trim() }))
+        .filter((line) => line.description && !values[line.index].account_id)
+      if (wanted.length === 0) return 0
+      const answer = await apiFetch<{ suggestions: AccountSuggestion[] }>('/ai/accounts/suggest', {
+        method: 'POST',
+        body: { side: 'purchases', descriptions: wanted.map((line) => line.description) },
+      })
+      let filled = 0
+      for (const suggestion of answer.suggestions) {
+        const line = wanted[suggestion.index]
+        if (line && suggestion.account_id !== null) {
+          form.setValue(`lines.${line.index}.account_id`, String(suggestion.account_id))
+          filled += 1
+        }
+      }
+      return filled
+    },
+  })
   const errors = form.formState.errors
 
   return (
     <form onSubmit={form.handleSubmit((values) => save.mutate(values))} noValidate>
       <Stack>
         <Title order={3}>New expense</Title>
-        <FormError error={save.error} />
+        <FormError error={save.error ?? suggest.error} />
         <Group align="flex-start">
           <TextInput
             label="Date"
@@ -314,9 +344,21 @@ function ExpenseForm({ accounts, vendors, taxRates }: FormProps) {
         </Table.ScrollContainer>
 
         <Group justify="space-between" align="flex-start">
-          <Button variant="subtle" onClick={() => lines.append(blankLine)}>
-            Add line
-          </Button>
+          <Group gap="xs">
+            <Button variant="subtle" onClick={() => lines.append(blankLine)}>
+              Add line
+            </Button>
+            {ai?.enabled && (
+              <Button variant="subtle" loading={suggest.isPending} onClick={() => suggest.mutate()}>
+                Suggest accounts
+              </Button>
+            )}
+            {suggest.isSuccess && (
+              <Text size="sm" c="dimmed" role="status">
+                {suggest.data === 0 ? 'No suggestion to add.' : `Filled ${suggest.data}. Check them.`}
+              </Text>
+            )}
+          </Group>
           <Checkbox
             label="Amounts include tax"
             description="As on most receipts. The tax is taken out of each amount."

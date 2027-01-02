@@ -1,5 +1,6 @@
 from fastapi import APIRouter, FastAPI
 
+from app.ai.router import router as ai_router
 from app.auth.router import router as auth_router
 from app.banking.router import router as banking_router
 from app.core import health
@@ -42,6 +43,7 @@ def create_app() -> FastAPI:
     api.include_router(banking_router)
     api.include_router(reports_router)
     api.include_router(tax_router)
+    api.include_router(ai_router)
     api.include_router(items_router)
     api.include_router(quotations_router)
     api.include_router(expenses_router)

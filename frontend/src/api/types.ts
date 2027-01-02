@@ -66,6 +66,8 @@ export interface Company {
   is_active: boolean
   /** The person who prepared a document cannot be the one who posts it. */
   require_second_person: boolean
+  /** An admin has allowed AI features for this company. */
+  ai_enabled: boolean
   /** Prefix and digits of the numbers of each kind of document. */
   number_formats: Record<string, { prefix: string; padding: number }>
 }

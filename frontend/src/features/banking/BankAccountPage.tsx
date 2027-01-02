@@ -32,6 +32,8 @@ import { can } from '../../api/types.ts'
 import { FormError } from '../../components/FormError.tsx'
 import { formatDate, todayIso } from '../../utils/dates.ts'
 import { formatMoney } from '../../utils/money.ts'
+import type { BankSuggestion } from '../../api/ai-types.ts'
+import { useAiStatus } from '../ai/ai-api.ts'
 import { useOrganisation } from '../auth/auth-context.ts'
 import { entryLabel, postableAccounts, useAccounts } from '../ledger/ledger-api.ts'
 import { useBankingKey, useRefreshBanking } from './banking-api.ts'
@@ -449,6 +451,15 @@ function MatchForm({ line, onDone }: { line: StatementLine; onDone: () => Promis
       }),
     onSuccess: onDone,
   })
+  // AI proposes what the line is. Matching or posting stays a click of the person's.
+  const ai = useAiStatus().data
+  const suggest = useMutation({
+    mutationFn: () =>
+      apiFetch<BankSuggestion>(`/ai/bank-lines/${line.id}/suggest`, { method: 'POST' }),
+    onSuccess: (suggestion) => {
+      if (suggestion.account_id !== null) setAccountId(String(suggestion.account_id))
+    },
+  })
   const create = useMutation({
     mutationFn: () =>
       apiFetch(`/banking/statement-lines/${line.id}/create-entry`, {
@@ -466,7 +477,22 @@ function MatchForm({ line, onDone }: { line: StatementLine; onDone: () => Promis
           {money(out ? line.amount.slice(1) : line.amount)} {out ? 'out' : 'in'}
         </b>
       </Text>
-      <FormError error={candidates.error ?? match.error ?? create.error} />
+      <FormError error={candidates.error ?? match.error ?? create.error ?? suggest.error} />
+      {ai?.enabled && (
+        <Group>
+          <Button variant="default" size="xs" loading={suggest.isPending} onClick={() => suggest.mutate()}>
+            Suggest with AI
+          </Button>
+          {suggest.data && (
+            <Text size="sm" role="status">
+              {suggest.data.action === 'match' && 'Suggested: the entry marked below. '}
+              {suggest.data.action === 'new_entry' && 'Suggested: a new entry, to the account chosen below. '}
+              {suggest.data.action === 'none' && 'No suggestion. '}
+              {suggest.data.reason}
+            </Text>
+          )}
+        </Group>
+      )}
 
       <Text fw={600}>Already in the books</Text>
       {candidates.isPending && <Loader aria-label="Looking for entries" />}
@@ -487,6 +513,11 @@ function MatchForm({ line, onDone }: { line: StatementLine; onDone: () => Promis
                     {entryLabel({ number: item.entry_number })}
                   </Anchor>{' '}
                   {item.description}
+                  {suggest.data?.journal_line_id === item.journal_line_id && (
+                    <Badge ml="xs" variant="light">
+                      suggested
+                    </Badge>
+                  )}
                 </Table.Td>
                 <Table.Td ta="right">
                   <Button

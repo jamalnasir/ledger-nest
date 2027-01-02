@@ -35,6 +35,8 @@ export const ar: Record<string, string> = {
   'Sales by item': 'المبيعات حسب الصنف',
   Quotations: 'عروض الأسعار',
   Expenses: 'المصروفات',
+  'Read a document': 'قراءة مستند',
+  AI: 'الذكاء الاصطناعي',
   'Products and services': 'المنتجات والخدمات',
   Organisation: 'المؤسسة',
   Companies: 'الشركات',

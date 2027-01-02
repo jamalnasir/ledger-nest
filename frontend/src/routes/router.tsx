@@ -40,6 +40,8 @@ import { ProfitAndLossPage } from '../features/reports/ProfitAndLossPage.tsx'
 import { ReportsLayout } from '../features/reports/ReportsLayout.tsx'
 import { TaxReportPage } from '../features/reports/TaxReportPage.tsx'
 import { TrialBalancePage } from '../features/reports/TrialBalancePage.tsx'
+import { AiSettingsPage } from '../features/ai/AiSettingsPage.tsx'
+import { ReadDocumentPage } from '../features/ai/ReadDocumentPage.tsx'
 import { ItemsPage } from '../features/items/ItemsPage.tsx'
 import { ExpenseFormPage } from '../features/purchases/ExpenseFormPage.tsx'
 import { ExpenseListPage } from '../features/purchases/ExpenseListPage.tsx'
@@ -185,6 +187,14 @@ export const router = createBrowserRouter([
                   </RequireLevel>
                 ),
               },
+              {
+                path: 'read',
+                element: (
+                  <RequireLevel module="purchases" level="draft">
+                    <ReadDocumentPage />
+                  </RequireLevel>
+                ),
+              },
               { path: 'expenses', element: <ExpenseListPage /> },
               {
                 path: 'expenses/new',
@@ -296,6 +306,14 @@ export const router = createBrowserRouter([
             element: (
               <RequireRole minimum="admin">
                 <RolesPage />
+              </RequireRole>
+            ),
+          },
+          {
+            path: 'settings/ai',
+            element: (
+              <RequireRole minimum="admin">
+                <AiSettingsPage />
               </RequireRole>
             ),
           },

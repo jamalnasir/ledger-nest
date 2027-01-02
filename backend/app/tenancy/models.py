@@ -175,6 +175,9 @@ class Company(IdMixin, TenantScoped, TimestampMixin, Base):
     # When set, the person who prepared an invoice, a bill or a journal entry cannot be
     # the one who posts it.
     require_second_person: Mapped[bool] = mapped_column(default=False)
+    # An admin's go-ahead for AI features, which send what they read to the AI provider
+    # the server is set up with. Off until someone turns it on.
+    ai_enabled: Mapped[bool] = mapped_column(default=False)
     # Prefix and digits of the numbers of each kind of document, where they differ from
     # the defaults: {"invoice": {"prefix": "INV", "padding": 4}}.
     number_formats: Mapped[dict[str, Any] | None] = mapped_column(JSON)
