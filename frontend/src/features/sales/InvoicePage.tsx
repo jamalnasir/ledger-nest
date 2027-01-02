@@ -69,6 +69,10 @@ export function InvoicePage() {
   const pdf = useMutation({
     mutationFn: (name: string) => apiDownload(`${path}/pdf`, `${name}.pdf`),
   })
+  // The same invoice as a file other accounting systems read (UBL 2.1).
+  const xml = useMutation({
+    mutationFn: (name: string) => apiDownload(`${path}/ubl`, `${name}.xml`),
+  })
   // A credit note is taken off an invoice through the credit note's own address.
   const unapply = useMutation({
     mutationFn: ({ from, invoice }: { from: number; invoice: number }) =>
@@ -136,6 +140,11 @@ export function InvoicePage() {
           <Button variant="default" loading={pdf.isPending} onClick={() => pdf.mutate(label)}>
             Download PDF
           </Button>
+          {data.status === 'posted' && (
+            <Button variant="default" loading={xml.isPending} onClick={() => xml.mutate(label)}>
+              E-invoice (XML)
+            </Button>
+          )}
           {data.status === 'posted' && isClerk && (
             <Button variant="default" onClick={() => setDialog('send')}>
               Email
@@ -172,7 +181,7 @@ export function InvoicePage() {
         </Group>
       </Group>
 
-      <FormError error={post.error ?? unapply.error ?? pdf.error} />
+      <FormError error={post.error ?? unapply.error ?? pdf.error ?? xml.error} />
       {data.sent_at && (
         <Text c="dimmed" size="sm">
           Last emailed to the customer on {new Date(data.sent_at).toLocaleDateString()}.
@@ -206,6 +215,13 @@ export function InvoicePage() {
             ))}
           </Table.Tbody>
           <Table.Tfoot>
+            {data.prices_include_tax && (
+              <Table.Tr>
+                <Table.Td colSpan={6} ta="right" c="dimmed">
+                  Unit prices include tax
+                </Table.Td>
+              </Table.Tr>
+            )}
             <Table.Tr>
               <Table.Td colSpan={5} ta="right">
                 Subtotal

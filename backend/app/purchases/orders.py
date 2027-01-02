@@ -61,7 +61,9 @@ def _apply(
         raise HTTPException(status.HTTP_409_CONFLICT, f"{vendor.name} is inactive")
     places = tenant_money_places(session, actor.tenant_id)
     # The same checks and amounts as on a bill, so the order turns into one unchanged.
-    priced = bills._build_lines(session, body.lines, places)  # noqa: SLF001
+    priced = bills._build_lines(  # noqa: SLF001
+        session, body.lines, places, inclusive=body.prices_include_tax
+    )
     lines = [
         PurchaseOrderLine(
             line_no=line.line_no,
@@ -81,6 +83,7 @@ def _apply(
     order.expected_date = body.expected_date
     order.reference = body.reference or None
     order.notes = body.notes or None
+    order.prices_include_tax = body.prices_include_tax
     if new:
         session.add(order)
     else:
@@ -176,6 +179,7 @@ def convert_to_bill(session: Session, actor: Actor, order: PurchaseOrder) -> Bil
             vendor_id=order.vendor_id,
             bill_date=max(today, order.order_date),
             notes=f"From purchase order {order_label(order)}",
+            prices_include_tax=order.prices_include_tax,
             lines=[
                 BillLineIn(
                     description=line.description,
@@ -216,6 +220,7 @@ def _summary_fields(order: PurchaseOrder, vendor_name: str, billed: bool) -> dic
         "reference": order.reference,
         "subtotal": order.subtotal,
         "tax_total": order.tax_total,
+        "prices_include_tax": order.prices_include_tax,
         "total": order.total,
         "bill_id": order.bill_id if billed else None,
     }

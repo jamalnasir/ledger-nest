@@ -62,7 +62,7 @@ export const navigation: NavigationItem[] = [
     path: '/reports',
     module: 'reports',
     label: 'Reports',
-    summary: 'Trial balance, profit and loss, balance sheet, aged receivables and payables.',
+    summary: 'Trial balance, profit and loss, balance sheet, aged receivables and payables, tax.',
     children: [
       { path: '/reports', label: 'Trial balance' },
       { path: '/reports/profit-and-loss', label: 'Profit and loss' },
@@ -70,6 +70,7 @@ export const navigation: NavigationItem[] = [
       { path: '/reports/cash-flow', label: 'Cash flow' },
       { path: '/reports/aged-receivables', label: 'Aged receivables' },
       { path: '/reports/aged-payables', label: 'Aged payables' },
+      { path: '/reports/tax', label: 'Tax report' },
     ],
   },
 ]

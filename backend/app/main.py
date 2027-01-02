@@ -9,6 +9,7 @@ from app.purchases.order_router import router as purchase_orders_router
 from app.purchases.router import router as purchases_router
 from app.reports.router import router as reports_router
 from app.sales.router import router as sales_router
+from app.tax.router import router as tax_router
 from app.tenancy import scoping as _tenant_scoping  # noqa: F401
 from app.tenancy.router import router as organisations_router
 
@@ -37,6 +38,7 @@ def create_app() -> FastAPI:
     api.include_router(purchase_orders_router)
     api.include_router(banking_router)
     api.include_router(reports_router)
+    api.include_router(tax_router)
     application.include_router(api)
     return application
 

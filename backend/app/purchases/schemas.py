@@ -23,6 +23,7 @@ class VendorIn(BaseModel):
     phone: Short | None = None
     address: Address | None = None
     tax_number: Short | None = None
+    country: Annotated[str, StringConstraints(pattern=r"^[A-Z]{2}$")] | None = None
     payment_terms_days: int = Field(default=30, ge=0, le=365)
     is_active: bool = True
 
@@ -34,6 +35,7 @@ class VendorOut(BaseModel):
     phone: str | None
     address: str | None
     tax_number: str | None
+    country: str | None = None
     payment_terms_days: int
     is_active: bool
     # What is still owed to the vendor on posted bills.
@@ -75,6 +77,8 @@ class BillIn(BaseModel):
     # Optional tags for reports; they go on every line of the journal entry.
     branch_id: int | None = None
     department_id: int | None = None
+    # The unit prices already contain the tax.
+    prices_include_tax: bool = False
     lines: list[BillLineIn] = Field(min_length=1, max_length=200)
 
     @model_validator(mode="after")
@@ -107,6 +111,8 @@ class BillLineOut(BaseModel):
     tax_percent: MoneyOut
     amount: MoneyOut
     tax_amount: MoneyOut
+    # Tax the company accounts for itself on a reverse-charge line; not in the total.
+    reverse_tax_amount: MoneyOut = Decimal(0)
 
 
 class BillSummaryOut(BaseModel):
@@ -121,6 +127,8 @@ class BillSummaryOut(BaseModel):
     reference: str | None
     branch_id: int | None
     department_id: int | None
+    prices_include_tax: bool
+    reverse_tax_total: MoneyOut
     subtotal: MoneyOut
     tax_total: MoneyOut
     total: MoneyOut

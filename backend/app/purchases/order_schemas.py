@@ -13,6 +13,7 @@ class OrderIn(BaseModel):
     expected_date: date | None = None
     reference: Reference | None = None
     notes: Notes | None = None
+    prices_include_tax: bool = False
     lines: list[BillLineIn] = Field(min_length=1, max_length=200)
 
     @model_validator(mode="after")
@@ -32,6 +33,7 @@ class OrderSummaryOut(BaseModel):
     order_date: date
     expected_date: date | None
     reference: str | None
+    prices_include_tax: bool
     subtotal: MoneyOut
     tax_total: MoneyOut
     total: MoneyOut

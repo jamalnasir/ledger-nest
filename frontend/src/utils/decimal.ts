@@ -40,6 +40,16 @@ export function multiplyUnits(first: bigint, second: bigint, places: number, div
   return rounded * 10n ** BigInt(SCALE - places)
 }
 
+/**
+ * The tax inside a price that already includes it, rounded half up to `places`:
+ * 120 at 20% holds 20. `rate` is a percentage in units, as `toUnits('20')` gives.
+ */
+export function includedTax(gross: bigint, rate: bigint, places: number): bigint {
+  const whole = 100n * 10n ** BigInt(SCALE) + rate
+  const step = 10n ** BigInt(SCALE - places)
+  return ((gross * rate * 2n + whole * step) / (2n * whole * step)) * step
+}
+
 /** How many decimal places a currency uses: 2 for USD, 0 for JPY, 3 for KWD. */
 export function currencyPlaces(currency: string): number {
   const options = new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions()

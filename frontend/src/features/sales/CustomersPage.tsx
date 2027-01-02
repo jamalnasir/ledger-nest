@@ -33,6 +33,10 @@ const schema = z.object({
   phone: z.string().trim().max(50),
   address: z.string().trim().max(500),
   tax_number: z.string().trim().max(50),
+  country: z
+    .string()
+    .trim()
+    .regex(/^([A-Za-z]{2})?$/, 'Use the two-letter code, such as AE or GB'),
   payment_terms_days: z
     .string()
     .trim()
@@ -154,6 +158,7 @@ function CustomerForm({
       phone: customer?.phone ?? '',
       address: customer?.address ?? '',
       tax_number: customer?.tax_number ?? '',
+      country: customer?.country ?? '',
       payment_terms_days: String(customer?.payment_terms_days ?? 30),
       is_active: customer?.is_active ?? true,
     },
@@ -167,6 +172,7 @@ function CustomerForm({
         phone: values.phone || null,
         address: values.address || null,
         tax_number: values.tax_number || null,
+        country: values.country.toUpperCase() || null,
         payment_terms_days: Number(values.payment_terms_days),
         is_active: values.is_active,
       }
@@ -213,6 +219,13 @@ function CustomerForm({
           description="Optional"
           error={errors.tax_number?.message}
           {...form.register('tax_number')}
+        />
+        <TextInput
+          label="Country"
+          description="Optional. Two-letter code, such as AE, GB or US; used on electronic invoices."
+          maxLength={2}
+          error={errors.country?.message}
+          {...form.register('country')}
         />
         <TextInput
           label="Payment terms (days)"

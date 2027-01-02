@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
-import { currencyPlaces, fromUnits, isAmount, multiplyUnits, toUnits } from './decimal.ts'
+import {
+  currencyPlaces,
+  fromUnits,
+  includedTax,
+  isAmount,
+  multiplyUnits,
+  toUnits,
+} from './decimal.ts'
 
 describe('decimal amounts', () => {
   it('reads amounts exactly', () => {
@@ -47,4 +54,13 @@ describe('decimal amounts', () => {
   it('knows how many decimal places a currency uses', () => {
     expect([currencyPlaces('USD'), currencyPlaces('JPY'), currencyPlaces('KWD')]).toEqual([2, 0, 3])
   })
+})
+
+it('finds the tax inside a price that includes it', () => {
+  // 120.00 at 20% holds 20.00; 119.97 at 20% holds 19.995, rounded half up to 20.00.
+  expect(fromUnits(includedTax(toUnits('120'), toUnits('20'), 2))).toBe('20.00')
+  expect(fromUnits(includedTax(toUnits('119.97'), toUnits('20'), 2))).toBe('20.00')
+  expect(fromUnits(includedTax(toUnits('210'), toUnits('5'), 2))).toBe('10.00')
+  expect(fromUnits(includedTax(toUnits('1149.75'), toUnits('14.975'), 2))).toBe('149.75')
+  expect(fromUnits(includedTax(toUnits('1000'), toUnits('10'), 0))).toBe('91.00')
 })

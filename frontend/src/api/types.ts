@@ -53,6 +53,10 @@ export interface Company {
   legal_name: string | null
   base_currency: string
   tax_number: string | null
+  /** What the tax is called where the company is: VAT, GST, sales tax. */
+  tax_name: string | null
+  /** What its tax registration number is called: TRN, VAT number, ABN. */
+  tax_number_label: string | null
   address: string | null
   city: string | null
   country: string | null

@@ -23,6 +23,8 @@ class CompanyOut(BaseModel):
     legal_name: str | None
     base_currency: str
     tax_number: str | None
+    tax_name: str | None = None
+    tax_number_label: str | None = None
     address: str | None
     city: str | None
     country: str | None
@@ -47,6 +49,9 @@ class CompanyIn(BaseModel):
     )
     base_currency: CurrencyCode = "USD"
     tax_number: Optional50 | None = None
+    # What the tax and its registration number are called where the company is.
+    tax_name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=30)] | None = None
+    tax_number_label: Optional50 | None = None
     address: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] | None = None
     city: Optional100 | None = None
     country: Annotated[str, StringConstraints(pattern=r"^[A-Z]{2}$")] | None = None

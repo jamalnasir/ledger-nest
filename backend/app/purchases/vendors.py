@@ -60,6 +60,7 @@ def to_vendor_out(vendor: Vendor, balance: Decimal = Decimal(0)) -> VendorOut:
         phone=vendor.phone,
         address=vendor.address,
         tax_number=vendor.tax_number,
+        country=vendor.country,
         payment_terms_days=vendor.payment_terms_days,
         is_active=vendor.is_active,
         balance=balance,
@@ -84,6 +85,7 @@ def _apply(vendor: Vendor, body: VendorIn) -> None:
     vendor.phone = body.phone or None
     vendor.address = body.address or None
     vendor.tax_number = body.tax_number or None
+    vendor.country = body.country or None
     vendor.payment_terms_days = body.payment_terms_days
     vendor.is_active = body.is_active
 

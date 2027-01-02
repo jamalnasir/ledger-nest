@@ -31,6 +31,7 @@ export const ar: Record<string, string> = {
   'Cash flow': 'التدفقات النقدية',
   'Aged receivables': 'أعمار الذمم المدينة',
   'Aged payables': 'أعمار الذمم الدائنة',
+  'Tax report': 'تقرير الضريبة',
   Organisation: 'المؤسسة',
   Companies: 'الشركات',
   'Document numbers': 'ترقيم المستندات',

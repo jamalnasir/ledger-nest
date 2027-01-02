@@ -33,6 +33,8 @@ const schema = z.object({
   legal_name: z.string().trim().max(200),
   base_currency: z.string().length(3),
   tax_number: z.string().trim().max(50),
+  tax_name: z.string().trim().max(30),
+  tax_number_label: z.string().trim().max(50),
   address: z.string().trim().max(500),
   city: z.string().trim().max(100),
   country: z
@@ -175,6 +177,8 @@ function CompanyForm({ company, defaultCurrency, onDone }: FormProps) {
       legal_name: company?.legal_name ?? '',
       base_currency: company?.base_currency ?? defaultCurrency,
       tax_number: company?.tax_number ?? '',
+      tax_name: company?.tax_name ?? '',
+      tax_number_label: company?.tax_number_label ?? '',
       address: company?.address ?? '',
       city: company?.city ?? '',
       country: company?.country ?? '',
@@ -191,6 +195,8 @@ function CompanyForm({ company, defaultCurrency, onDone }: FormProps) {
         ...values,
         legal_name: values.legal_name || null,
         tax_number: values.tax_number || null,
+        tax_name: values.tax_name || null,
+        tax_number_label: values.tax_number_label || null,
         address: values.address || null,
         city: values.city || null,
         country: values.country.toUpperCase() || null,
@@ -238,6 +244,20 @@ function CompanyForm({ company, defaultCurrency, onDone }: FormProps) {
             description="Optional"
             error={errors.tax_number?.message}
             {...form.register('tax_number')}
+          />
+          <TextInput
+            label="What the tax is called"
+            description="VAT, GST, Sales tax. Printed on invoices."
+            placeholder="Tax"
+            error={errors.tax_name?.message}
+            {...form.register('tax_name')}
+          />
+          <TextInput
+            label="What the tax number is called"
+            description="TRN, VAT number, ABN, GSTIN, EIN."
+            placeholder="Tax number"
+            error={errors.tax_number_label?.message}
+            {...form.register('tax_number_label')}
           />
         </SimpleGrid>
         <Textarea

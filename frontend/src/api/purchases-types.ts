@@ -7,11 +7,16 @@ export interface Vendor {
   phone: string | null
   address: string | null
   tax_number: string | null
+  /** Two-letter country code. */
+  country: string | null
   payment_terms_days: number
   is_active: boolean
   /** What you still owe the vendor on posted bills. */
   balance: string
 }
+
+/** How a tax rate is treated. The same five cover VAT, GST and sales tax anywhere. */
+export type TaxKind = 'standard' | 'zero' | 'exempt' | 'out_of_scope' | 'reverse_charge'
 
 export interface PurchaseSettings {
   payable_account_id: number | null
@@ -32,6 +37,8 @@ export interface BillLine {
   tax_percent: string
   amount: string
   tax_amount: string
+  /** Tax you account for yourself on a reverse-charge line; not in the total. */
+  reverse_tax_amount: string
 }
 
 export interface BillSummary {
@@ -46,6 +53,10 @@ export interface BillSummary {
   reference: string | null
   branch_id: number | null
   department_id: number | null
+  /** The unit prices on the lines already contain the tax. */
+  prices_include_tax: boolean
+  /** Tax owed under the reverse charge. The vendor is not paid it. */
+  reverse_tax_total: string
   subtotal: string
   tax_total: string
   total: string

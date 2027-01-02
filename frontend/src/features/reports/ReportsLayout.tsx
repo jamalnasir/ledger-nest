@@ -8,6 +8,7 @@ const TABS = [
   { value: '/reports/cash-flow', label: 'Cash flow' },
   { value: '/reports/aged-receivables', label: 'Aged receivables' },
   { value: '/reports/aged-payables', label: 'Aged payables' },
+  { value: '/reports/tax', label: 'Tax report' },
 ]
 
 export function ReportsLayout() {

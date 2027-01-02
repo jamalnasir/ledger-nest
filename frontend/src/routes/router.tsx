@@ -38,6 +38,7 @@ import { BalanceSheetPage } from '../features/reports/BalanceSheetPage.tsx'
 import { CashFlowPage } from '../features/reports/CashFlowPage.tsx'
 import { ProfitAndLossPage } from '../features/reports/ProfitAndLossPage.tsx'
 import { ReportsLayout } from '../features/reports/ReportsLayout.tsx'
+import { TaxReportPage } from '../features/reports/TaxReportPage.tsx'
 import { TrialBalancePage } from '../features/reports/TrialBalancePage.tsx'
 import { CustomersPage } from '../features/sales/CustomersPage.tsx'
 import { CustomerStatementPage } from '../features/sales/CustomerStatementPage.tsx'
@@ -122,6 +123,7 @@ export const router = createBrowserRouter([
               { path: 'cash-flow', element: <CashFlowPage /> },
               { path: 'aged-receivables', element: <AgedReceivablesPage /> },
               { path: 'aged-payables', element: <AgedPayablesPage /> },
+              { path: 'tax', element: <TaxReportPage /> },
             ],
           },
           { path: 'banking', element: <BankAccountsPage /> },

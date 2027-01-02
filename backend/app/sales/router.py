@@ -125,14 +125,14 @@ def get_customer_statement(
 
 @router.get("/tax-rates", response_model=list[TaxRateOut])
 def list_tax_rates(access: TenantAccessDep) -> list[TaxRateOut]:
-    return [settings.to_tax_rate_out(r) for r in settings.list_tax_rates(access.session)]
+    return settings.tax_rates_out(access.session, settings.list_tax_rates(access.session))
 
 
 @router.post("/tax-rates", response_model=TaxRateOut, status_code=status.HTTP_201_CREATED)
 def create_tax_rate(body: TaxRateIn, access: AccountantAccess, info: RequestInfoDep) -> TaxRateOut:
     rate = settings.create_tax_rate(access.session, _actor(access, info), body)
     access.session.commit()
-    return settings.to_tax_rate_out(rate)
+    return settings.tax_rates_out(access.session, [rate])[0]
 
 
 @router.put("/tax-rates/{rate_id}", response_model=TaxRateOut)
@@ -142,7 +142,7 @@ def update_tax_rate(
     rate = settings.get_tax_rate(access.session, rate_id, lock=True)
     settings.update_tax_rate(access.session, _actor(access, info), rate, body)
     access.session.commit()
-    return settings.to_tax_rate_out(rate)
+    return settings.tax_rates_out(access.session, [rate])[0]
 
 
 @router.delete("/tax-rates/{rate_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -263,6 +263,18 @@ def get_invoice_pdf(invoice_id: int, access: TenantAccessDep, info: RequestInfoD
     return Response(
         content,
         media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/invoices/{invoice_id}/ubl", response_class=Response)
+def get_invoice_ubl(invoice_id: int, access: TenantAccessDep) -> Response:
+    """The posted invoice or credit note as an electronic invoice: UBL 2.1 XML."""
+    invoice = invoices.get_invoice(access.session, invoice_id)
+    filename, content = invoices.render_ubl(access.session, invoice)
+    return Response(
+        content,
+        media_type="application/xml",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 

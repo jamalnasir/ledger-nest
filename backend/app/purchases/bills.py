@@ -13,7 +13,7 @@ from app.ledger import journals, numbering
 from app.ledger.approvals import check_second_person
 from app.ledger.common import Actor, audit
 from app.ledger.dimensions import check_tags
-from app.ledger.documents import round_money, tenant_money_places
+from app.ledger.documents import tenant_money_places
 from app.ledger.models import Account, AccountType, JournalEntry, JournalLine
 from app.purchases.models import (
     Bill,
@@ -39,6 +39,8 @@ from app.purchases.schemas import (
 from app.purchases.settings import payable_account
 from app.purchases.vendors import get_vendor
 from app.sales.models import TaxRate
+from app.tax.calc import line_tax, purchase_account, recoverable
+from app.tax.calc import split as split_tax
 
 SOURCE_TYPE = "bill"
 ZERO = Decimal(0)
@@ -164,13 +166,17 @@ def check_allocations(
 # --- Drafts --------------------------------------------------------------------------
 
 
-def _build_lines(session: Session, lines: list[BillLineIn], places: int) -> list[BillLine]:
+def _build_lines(
+    session: Session, lines: list[BillLineIn], places: int, *, inclusive: bool = False
+) -> list[BillLine]:
     account_ids = {line.account_id for line in lines}
     accounts = {
         a.id: a for a in session.scalars(select(Account).where(Account.id.in_(account_ids)))
     }
     rate_ids = {line.tax_rate_id for line in lines if line.tax_rate_id is not None}
-    rates = {r.id: r for r in session.scalars(select(TaxRate).where(TaxRate.id.in_(rate_ids)))}
+    rates = {
+        r.id: r for r in session.scalars(select(TaxRate).where(TaxRate.id.in_(rate_ids))).unique()
+    }
 
     built = []
     for number, line in enumerate(lines, start=1):
@@ -192,8 +198,9 @@ def _build_lines(session: Session, lines: list[BillLineIn], places: int) -> list
                     status.HTTP_422_UNPROCESSABLE_CONTENT,
                     f"Line {number} uses an unknown tax rate",
                 )
-        amount = round_money(line.quantity * line.unit_price, places)
-        percent = ZERO if rate is None else rate.rate
+        taxed = line_tax(
+            rate, line.quantity * line.unit_price, places, inclusive=inclusive, purchase=True
+        )
         built.append(
             BillLine(
                 line_no=number,
@@ -202,9 +209,10 @@ def _build_lines(session: Session, lines: list[BillLineIn], places: int) -> list
                 unit_price=line.unit_price,
                 account_id=account.id,
                 tax_rate_id=None if rate is None else rate.id,
-                tax_percent=percent,
-                amount=amount,
-                tax_amount=round_money(amount * percent / 100, places),
+                tax_percent=taxed.percent,
+                amount=taxed.amount,
+                tax_amount=taxed.tax_amount,
+                reverse_tax_amount=taxed.reverse_tax_amount,
             )
         )
     return built
@@ -214,6 +222,7 @@ def _set_totals(bill: Bill) -> None:
     bill.subtotal = sum((line.amount for line in bill.lines), ZERO)
     bill.tax_total = sum((line.tax_amount for line in bill.lines), ZERO)
     bill.total = bill.subtotal + bill.tax_total
+    bill.reverse_tax_total = sum((line.reverse_tax_amount for line in bill.lines), ZERO)
 
 
 def _apply(session: Session, actor: Actor, bill: Bill, body: BillIn, *, new: bool) -> None:
@@ -222,7 +231,7 @@ def _apply(session: Session, actor: Actor, bill: Bill, body: BillIn, *, new: boo
     if not vendor.is_active and (new or bill.vendor_id != vendor.id):
         raise HTTPException(status.HTTP_409_CONFLICT, f"{vendor.name} is inactive")
     places = tenant_money_places(session, actor.tenant_id)
-    lines = _build_lines(session, body.lines, places)
+    lines = _build_lines(session, body.lines, places, inclusive=body.prices_include_tax)
 
     bill.vendor_id = vendor.id
     bill.bill_date = body.bill_date
@@ -235,6 +244,7 @@ def _apply(session: Session, actor: Actor, bill: Bill, body: BillIn, *, new: boo
     check_tags(session, {body.branch_id}, {body.department_id})
     bill.branch_id = body.branch_id
     bill.department_id = body.department_id
+    bill.prices_include_tax = body.prices_include_tax
     if new:
         session.add(bill)
     else:
@@ -323,24 +333,42 @@ def post_bill(session: Session, actor: Actor, bill: Bill) -> Bill:
             "A line cannot use the accounts payable account",
         )
     rate_ids = {line.tax_rate_id for line in bill.lines if line.tax_rate_id is not None}
-    tax_accounts = dict(
-        session.execute(
-            select(TaxRate.id, TaxRate.account_id).where(TaxRate.id.in_(rate_ids))
-        ).all()
-    )
+    rates = {
+        r.id: r for r in session.scalars(select(TaxRate).where(TaxRate.id.in_(rate_ids))).unique()
+    }
+    places = tenant_money_places(session, actor.tenant_id)
 
     bill.number = journals.next_number(session, KINDS[bill.kind][0])
     label = bill_label(bill)
 
-    amounts: list[tuple[int, str | None, Decimal]] = [
-        (line.account_id, line.description, line.amount) for line in bill.lines if line.amount
-    ]
+    # Tax paid that can be claimed back goes to the tax's account. The rest is a cost, and
+    # is added to the line's own expense or asset. On a reverse-charge line the tax is
+    # also owed: the same amount is posted the other way, to the account of tax collected.
+    amounts: list[tuple[int, str | None, Decimal]] = []
     tax_by_account: dict[int, Decimal] = {}
+    owed_by_account: dict[int, Decimal] = {}
     for line in bill.lines:
-        if line.tax_amount and line.tax_rate_id is not None:
-            account_id = tax_accounts[line.tax_rate_id]
-            tax_by_account[account_id] = tax_by_account.get(account_id, ZERO) + line.tax_amount
+        cost = line.amount
+        tax = line.tax_amount + line.reverse_tax_amount
+        if tax and line.tax_rate_id is not None:
+            for part, share in split_tax(rates[line.tax_rate_id], tax, places):
+                claimed = recoverable(part, share, places)
+                cost += share - claimed
+                if claimed:
+                    account_id = purchase_account(part)
+                    tax_by_account[account_id] = tax_by_account.get(account_id, ZERO) + claimed
+                if line.reverse_tax_amount:
+                    owed_by_account[part.account_id] = (
+                        owed_by_account.get(part.account_id, ZERO) + share
+                    )
+        if cost:
+            amounts.append((line.account_id, line.description, cost))
     amounts += [(account_id, "Tax", amount) for account_id, amount in tax_by_account.items()]
+    # Negative: posted on the other side from the lines.
+    amounts += [
+        (account_id, "Tax owed on a reverse charge", -amount)
+        for account_id, amount in owed_by_account.items()
+    ]
 
     # The control account (payables) takes the total on one side, the lines the other.
     control_side, line_side = ("credit", "debit")
@@ -360,7 +388,7 @@ def post_bill(session: Session, actor: Actor, bill: Bill) -> Bill:
                     line_no=number,
                     account_id=account_id,
                     description=description,
-                    **{line_side: amount},
+                    **{(line_side if amount > 0 else control_side): abs(amount)},
                 )
                 for number, (account_id, description, amount) in enumerate(amounts, start=2)
             ),
@@ -527,6 +555,8 @@ def _summary_fields(bill: Bill, vendor_name: str, paid: Decimal, credited: Decim
         "reference": bill.reference,
         "branch_id": bill.branch_id,
         "department_id": bill.department_id,
+        "prices_include_tax": bill.prices_include_tax,
+        "reverse_tax_total": bill.reverse_tax_total,
         "subtotal": bill.subtotal,
         "tax_total": bill.tax_total,
         "total": bill.total,
@@ -623,6 +653,7 @@ def to_bill_out(session: Session, bill: Bill) -> BillOut:
                 tax_percent=line.tax_percent,
                 amount=line.amount,
                 tax_amount=line.tax_amount,
+                reverse_tax_amount=line.reverse_tax_amount,
             )
             for line in bill.lines
         ],

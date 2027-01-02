@@ -49,25 +49,89 @@ class Customer(IdMixin, CompanyScoped, TimestampMixin, Base):
     phone: Mapped[str | None] = mapped_column(String(50))
     address: Mapped[str | None] = mapped_column(String(500))
     tax_number: Mapped[str | None] = mapped_column(String(50))
+    # Two-letter country code, for tax reports and electronic invoices.
+    country: Mapped[str | None] = mapped_column(String(2))
     # Days from the invoice date to the due date, used when an invoice gives no due date.
     payment_terms_days: Mapped[int] = mapped_column(default=30)
     is_active: Mapped[bool] = mapped_column(default=True)
 
 
+class TaxKind(enum.StrEnum):
+    """How a tax rate is treated. The same five cover VAT, GST and sales tax everywhere;
+    what differs between countries is the rates, which are data.
+    """
+
+    STANDARD = "standard"  # tax is charged at the rate (a reduced rate is also this)
+    ZERO = "zero"  # taxable at 0%: reported, and tax on costs can be claimed
+    EXEMPT = "exempt"  # no tax, and reported apart from zero-rated
+    OUT_OF_SCOPE = "out_of_scope"  # outside the tax altogether
+    # The buyer accounts for the tax instead of the seller: on a bill the tax is both
+    # owed and (as far as it is recoverable) claimed; on an invoice none is charged.
+    REVERSE_CHARGE = "reverse_charge"
+
+
 class TaxRate(IdMixin, CompanyScoped, TimestampMixin, Base):
-    """A sales tax: a percentage, and the liability account the tax collected goes to."""
+    """A tax: a percentage, how it is treated, and the accounts it is posted to.
+
+    A rate with components is a group: several taxes charged together, such as a federal
+    and a provincial tax. Its percentage is the sum of theirs, and each part is posted
+    to its own accounts.
+    """
 
     __tablename__ = "tax_rates"
     __table_args__ = company_table_args(
         UniqueConstraint("tenant_id", "company_id", "name"),
         _account_key("account_id"),
+        _account_key("purchase_account_id"),
         CheckConstraint("rate >= 0 AND rate <= 100", name="rate_is_a_percentage"),
+        CheckConstraint(
+            "recoverable_percent >= 0 AND recoverable_percent <= 100",
+            name="recoverable_is_a_percentage",
+        ),
     )
 
     name: Mapped[str] = mapped_column(String(100))
     rate: Mapped[Decimal] = mapped_column(Numeric(7, 4))
+    kind: Mapped[TaxKind] = mapped_column(str_enum(TaxKind), default=TaxKind.STANDARD)
+    # Tax charged on sales is owed to the tax office: a liability account.
     account_id: Mapped[int] = mapped_column(BigId)
+    # Where tax paid on purchases goes. Empty: the same account, so it holds the net owed.
+    purchase_account_id: Mapped[int | None] = mapped_column(BigId)
+    # The share of tax paid on purchases that can be claimed back. The rest is a cost and
+    # is added to the expense or asset of the line. 0 for a sales tax that is never claimed.
+    recoverable_percent: Mapped[Decimal] = mapped_column(Numeric(7, 4), default=Decimal(100))
     is_active: Mapped[bool] = mapped_column(default=True)
+
+    components: Mapped[list["TaxRateComponent"]] = relationship(
+        back_populates="group",
+        cascade="all, delete-orphan",
+        foreign_keys="TaxRateComponent.group_id",
+        order_by="TaxRateComponent.position",
+    )
+
+
+class TaxRateComponent(IdMixin, CompanyScoped, Base):
+    """One of the taxes a group rate is made of."""
+
+    __tablename__ = "tax_rate_components"
+    __table_args__ = company_table_args(
+        UniqueConstraint("tenant_id", "group_id", "component_id"),
+        ForeignKeyConstraint(
+            ["tenant_id", "group_id"], ["tax_rates.tenant_id", "tax_rates.id"], ondelete="CASCADE"
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "component_id"],
+            ["tax_rates.tenant_id", "tax_rates.id"],
+            ondelete="RESTRICT",
+        ),
+    )
+
+    group_id: Mapped[int] = mapped_column(BigId)
+    component_id: Mapped[int] = mapped_column(BigId)
+    position: Mapped[int] = mapped_column(default=0)
+
+    group: Mapped[TaxRate] = relationship(back_populates="components", foreign_keys=[group_id])
+    component: Mapped[TaxRate] = relationship(foreign_keys=[component_id], lazy="joined")
 
 
 class SalesSettings(IdMixin, CompanyScoped, TimestampMixin, Base):
@@ -141,6 +205,9 @@ class Invoice(IdMixin, CompanyScoped, Base):
     # Optional tags, copied to every line of the journal entry when it is posted.
     branch_id: Mapped[int | None] = mapped_column(BigId)
     department_id: Mapped[int | None] = mapped_column(BigId)
+    # The unit prices on the lines already contain the tax. `amount` on a line is always
+    # without tax, whichever way the prices were typed.
+    prices_include_tax: Mapped[bool] = mapped_column(default=False)
     subtotal: Mapped[Money] = mapped_column(default=Decimal(0))
     tax_total: Mapped[Money] = mapped_column(default=Decimal(0))
     total: Mapped[Money] = mapped_column(default=Decimal(0))

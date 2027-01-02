@@ -2,6 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import {
   Alert,
   Button,
+  Checkbox,
   CloseButton,
   Group,
   Loader,
@@ -25,7 +26,7 @@ import type { TaxRate } from '../../api/sales-types.ts'
 import { can } from '../../api/types.ts'
 import { FormError } from '../../components/FormError.tsx'
 import { todayIso } from '../../utils/dates.ts'
-import { currencyPlaces, fromUnits, isAmount, multiplyUnits, toUnits } from '../../utils/decimal.ts'
+import { currencyPlaces, fromUnits, isAmount, includedTax, multiplyUnits, toUnits } from '../../utils/decimal.ts'
 import { formatMoney } from '../../utils/money.ts'
 import { useOrganisation } from '../auth/auth-context.ts'
 import {
@@ -66,6 +67,7 @@ const schema = z
     notes: z.string().trim().max(1000),
     branch_id: z.string(),
     department_id: z.string(),
+    prices_include_tax: z.boolean(),
     lines: z.array(lineSchema).min(1),
   })
   .refine((values) => !values.due_date || values.due_date >= values.bill_date, {
@@ -166,6 +168,7 @@ function BillForm({ kind, accounts, vendors, taxRates, bill }: FormProps) {
           due_date: bill.due_date,
           reference: bill.reference ?? '',
           notes: bill.notes ?? '',
+          prices_include_tax: bill.prices_include_tax,
           branch_id: bill.branch_id === null ? '' : String(bill.branch_id),
           department_id: bill.department_id === null ? '' : String(bill.department_id),
           lines: bill.lines.map((line) => ({
@@ -184,6 +187,7 @@ function BillForm({ kind, accounts, vendors, taxRates, bill }: FormProps) {
           notes: '',
           branch_id: '',
           department_id: '',
+          prices_include_tax: false,
           lines: [blankLine],
         },
   })
@@ -197,10 +201,17 @@ function BillForm({ kind, accounts, vendors, taxRates, bill }: FormProps) {
   const [branchId, departmentId] = useWatch({ control: form.control, name: ['branch_id', 'department_id'] })
 
   // A preview: the server works the amounts out again when the bill is saved.
-  const rateOf = (id: string) => taxRates.find((rate) => String(rate.id) === id)?.rate ?? '0'
+  const pricesIncludeTax = useWatch({ control: form.control, name: 'prices_include_tax' })
   const amounts = watched.map((line) => {
-    const amount = multiplyUnits(toUnits(line.quantity ?? ''), toUnits(line.unit_price ?? ''), places)
-    return { amount, tax: multiplyUnits(amount, toUnits(rateOf(line.tax_rate_id ?? '')), places, 100n) }
+    const value = multiplyUnits(toUnits(line.quantity ?? ''), toUnits(line.unit_price ?? ''), places)
+    const rate = taxRates.find((item) => String(item.id) === (line.tax_rate_id ?? ''))
+    // Under the reverse charge the seller charges nothing: the buyer accounts for the tax.
+    if (!rate || rate.kind === 'reverse_charge') return { amount: value, tax: 0n }
+    if (pricesIncludeTax) {
+      const tax = includedTax(value, toUnits(rate.rate), places)
+      return { amount: value - tax, tax }
+    }
+    return { amount: value, tax: multiplyUnits(value, toUnits(rate.rate), places, 100n) }
   })
   const subtotal = amounts.reduce((sum, line) => sum + line.amount, 0n)
   const tax = amounts.reduce((sum, line) => sum + line.tax, 0n)
@@ -213,6 +224,7 @@ function BillForm({ kind, accounts, vendors, taxRates, bill }: FormProps) {
         due_date: kind === 'bill' ? values.due_date || null : null,
         reference: values.reference || null,
         notes: values.notes || null,
+        prices_include_tax: values.prices_include_tax,
         branch_id: values.branch_id ? Number(values.branch_id) : null,
         department_id: values.department_id ? Number(values.department_id) : null,
         lines: values.lines.map((line) => ({
@@ -402,6 +414,11 @@ function BillForm({ kind, accounts, vendors, taxRates, bill }: FormProps) {
           <Button variant="subtle" onClick={() => lines.append(blankLine)}>
             Add line
           </Button>
+          <Checkbox
+            label="Prices include tax"
+            description="The tax is taken out of each price instead of added to it."
+            {...form.register('prices_include_tax')}
+          />
           <Table w={280} withRowBorders={false} verticalSpacing={4} aria-label="Bill totals">
             <Table.Tbody>
               <Table.Tr>

@@ -15,7 +15,7 @@ from app.ledger import journals, numbering
 from app.ledger.approvals import check_second_person
 from app.ledger.common import Actor, audit
 from app.ledger.dimensions import check_tags
-from app.ledger.documents import round_money, tenant_money_places
+from app.ledger.documents import tenant_money_places
 from app.ledger.models import Account, AccountType, JournalEntry, JournalLine
 from app.sales.customers import get_customer
 from app.sales.models import (
@@ -28,6 +28,7 @@ from app.sales.models import (
     InvoiceStatus,
     PaymentAllocation,
     PaymentStatus,
+    TaxKind,
     TaxRate,
 )
 from app.sales.pdf import invoice_pdf
@@ -42,6 +43,9 @@ from app.sales.schemas import (
     InvoiceSummaryOut,
 )
 from app.sales.settings import receivable_account
+from app.tax.calc import line_tax
+from app.tax.calc import split as split_tax
+from app.tax.ubl import invoice_ubl
 from app.tenancy.companies import active_company
 
 SOURCE_TYPE = "invoice"
@@ -172,13 +176,17 @@ def check_allocations(
 # --- Drafts --------------------------------------------------------------------------
 
 
-def _build_lines(session: Session, lines: list[InvoiceLineIn], places: int) -> list[InvoiceLine]:
+def _build_lines(
+    session: Session, lines: list[InvoiceLineIn], places: int, *, inclusive: bool = False
+) -> list[InvoiceLine]:
     account_ids = {line.account_id for line in lines}
     accounts = {
         a.id: a for a in session.scalars(select(Account).where(Account.id.in_(account_ids)))
     }
     rate_ids = {line.tax_rate_id for line in lines if line.tax_rate_id is not None}
-    rates = {r.id: r for r in session.scalars(select(TaxRate).where(TaxRate.id.in_(rate_ids)))}
+    rates = {
+        r.id: r for r in session.scalars(select(TaxRate).where(TaxRate.id.in_(rate_ids))).unique()
+    }
 
     built = []
     for number, line in enumerate(lines, start=1):
@@ -200,8 +208,9 @@ def _build_lines(session: Session, lines: list[InvoiceLineIn], places: int) -> l
                     status.HTTP_422_UNPROCESSABLE_CONTENT,
                     f"Line {number} uses an unknown tax rate",
                 )
-        amount = round_money(line.quantity * line.unit_price, places)
-        percent = ZERO if rate is None else rate.rate
+        taxed = line_tax(
+            rate, line.quantity * line.unit_price, places, inclusive=inclusive, purchase=False
+        )
         built.append(
             InvoiceLine(
                 line_no=number,
@@ -210,9 +219,9 @@ def _build_lines(session: Session, lines: list[InvoiceLineIn], places: int) -> l
                 unit_price=line.unit_price,
                 account_id=account.id,
                 tax_rate_id=None if rate is None else rate.id,
-                tax_percent=percent,
-                amount=amount,
-                tax_amount=round_money(amount * percent / 100, places),
+                tax_percent=taxed.percent,
+                amount=taxed.amount,
+                tax_amount=taxed.tax_amount,
             )
         )
     return built
@@ -230,7 +239,7 @@ def _apply(session: Session, actor: Actor, invoice: Invoice, body: InvoiceIn, *,
     if not customer.is_active and (new or invoice.customer_id != customer.id):
         raise HTTPException(status.HTTP_409_CONFLICT, f"{customer.name} is inactive")
     places = tenant_money_places(session, actor.tenant_id)
-    lines = _build_lines(session, body.lines, places)
+    lines = _build_lines(session, body.lines, places, inclusive=body.prices_include_tax)
 
     invoice.customer_id = customer.id
     invoice.invoice_date = body.invoice_date
@@ -245,6 +254,7 @@ def _apply(session: Session, actor: Actor, invoice: Invoice, body: InvoiceIn, *,
     check_tags(session, {body.branch_id}, {body.department_id})
     invoice.branch_id = body.branch_id
     invoice.department_id = body.department_id
+    invoice.prices_include_tax = body.prices_include_tax
     if new:
         session.add(invoice)
     else:
@@ -303,11 +313,10 @@ def post_invoice(session: Session, actor: Actor, invoice: Invoice) -> Invoice:
     customer = get_customer(session, invoice.customer_id)
     receivable = receivable_account(session)
     rate_ids = {line.tax_rate_id for line in invoice.lines if line.tax_rate_id is not None}
-    tax_accounts = dict(
-        session.execute(
-            select(TaxRate.id, TaxRate.account_id).where(TaxRate.id.in_(rate_ids))
-        ).all()
-    )
+    rates = {
+        r.id: r for r in session.scalars(select(TaxRate).where(TaxRate.id.in_(rate_ids))).unique()
+    }
+    places = tenant_money_places(session, actor.tenant_id)
 
     invoice.number = journals.next_number(session, KINDS[invoice.kind][0])
     label = invoice_label(invoice)
@@ -315,11 +324,12 @@ def post_invoice(session: Session, actor: Actor, invoice: Invoice) -> Invoice:
     amounts: list[tuple[int, str | None, Decimal]] = [
         (line.account_id, line.description, line.amount) for line in invoice.lines if line.amount
     ]
+    # Tax collected, by the account of each tax. A group's tax is shared among its parts.
     tax_by_account: dict[int, Decimal] = {}
     for line in invoice.lines:
         if line.tax_amount and line.tax_rate_id is not None:
-            account_id = tax_accounts[line.tax_rate_id]
-            tax_by_account[account_id] = tax_by_account.get(account_id, ZERO) + line.tax_amount
+            for part, share in split_tax(rates[line.tax_rate_id], line.tax_amount, places):
+                tax_by_account[part.account_id] = tax_by_account.get(part.account_id, ZERO) + share
     amounts += [(account_id, "Tax", amount) for account_id, amount in tax_by_account.items()]
 
     # The control account (receivables) takes the total on one side, the lines the other.
@@ -507,6 +517,7 @@ def _summary_fields(invoice: Invoice, customer_name: str, paid: Decimal, credite
         "reference": invoice.reference,
         "branch_id": invoice.branch_id,
         "department_id": invoice.department_id,
+        "prices_include_tax": invoice.prices_include_tax,
         "subtotal": invoice.subtotal,
         "tax_total": invoice.tax_total,
         "total": invoice.total,
@@ -673,7 +684,37 @@ def render_pdf(session: Session, actor: Actor, invoice: Invoice) -> tuple[str, b
     customer = get_customer(session, invoice.customer_id)
     out = to_invoice_out(session, invoice)
     number = "Draft" if invoice.number is None else invoice_label(invoice)
-    return f"{number}.pdf", invoice_pdf(out, customer, company, number)
+    reverse_charge = any(
+        rate.kind is TaxKind.REVERSE_CHARGE for rate in _rates_of(session, invoice).values()
+    )
+    content = invoice_pdf(out, customer, company, number, reverse_charge=reverse_charge)
+    return f"{number}.pdf", content
+
+
+def _rates_of(session: Session, invoice: Invoice) -> dict[int, TaxRate]:
+    rate_ids = {line.tax_rate_id for line in invoice.lines if line.tax_rate_id is not None}
+    return {
+        rate.id: rate
+        for rate in session.scalars(select(TaxRate).where(TaxRate.id.in_(rate_ids))).unique()
+    }
+
+
+def render_ubl(session: Session, invoice: Invoice) -> tuple[str, bytes]:
+    """The posted document as an electronic invoice (UBL 2.1): file name and bytes."""
+    if invoice.status is not InvoiceStatus.POSTED:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"Only a posted {_noun(invoice)} can be exported as an electronic invoice",
+        )
+    number = invoice_label(invoice)
+    content = invoice_ubl(
+        to_invoice_out(session, invoice),
+        get_customer(session, invoice.customer_id),
+        active_company(session),
+        _rates_of(session, invoice),
+        number,
+    )
+    return f"{number}.xml", content
 
 
 def prepare_email(

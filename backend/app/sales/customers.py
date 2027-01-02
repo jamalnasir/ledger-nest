@@ -60,6 +60,7 @@ def to_customer_out(customer: Customer, balance: Decimal = Decimal(0)) -> Custom
         phone=customer.phone,
         address=customer.address,
         tax_number=customer.tax_number,
+        country=customer.country,
         payment_terms_days=customer.payment_terms_days,
         is_active=customer.is_active,
         balance=balance,
@@ -84,6 +85,7 @@ def _apply(customer: Customer, body: CustomerIn) -> None:
     customer.phone = body.phone or None
     customer.address = body.address or None
     customer.tax_number = body.tax_number or None
+    customer.country = body.country or None
     customer.payment_terms_days = body.payment_terms_days
     customer.is_active = body.is_active
 

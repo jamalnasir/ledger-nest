@@ -7,18 +7,33 @@ export interface Customer {
   phone: string | null
   address: string | null
   tax_number: string | null
+  /** Two-letter country code. */
+  country: string | null
   payment_terms_days: number
   is_active: boolean
   /** What the customer still owes on posted invoices. */
   balance: string
 }
 
+/** How a tax rate is treated. The same five cover VAT, GST and sales tax anywhere. */
+export type TaxKind = 'standard' | 'zero' | 'exempt' | 'out_of_scope' | 'reverse_charge'
+
 export interface TaxRate {
   id: number
   name: string
-  /** A percentage, such as "10.0000". */
+  /** A percentage, such as "10.0000". For a group: the sum of its components. */
   rate: string
+  kind: TaxKind
+  /** Where tax collected goes. */
   account_id: number
+  /** Where tax paid on purchases goes; `null` is the same account. */
+  purchase_account_id: number | null
+  /** The share of tax on purchases that can be claimed back. */
+  recoverable_percent: string
+  /** Other rates this one is made of; empty for a single tax. */
+  component_ids: number[]
+  /** Used on a document: its percentage, kind and components are then fixed. */
+  in_use: boolean
   is_active: boolean
 }
 
@@ -55,6 +70,8 @@ export interface InvoiceSummary {
   reference: string | null
   branch_id: number | null
   department_id: number | null
+  /** The unit prices on the lines already contain the tax. */
+  prices_include_tax: boolean
   subtotal: string
   tax_total: string
   total: string

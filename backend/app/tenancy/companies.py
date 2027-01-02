@@ -53,6 +53,8 @@ def _apply_profile(company: Company, body: CompanyIn) -> None:
     company.name = body.name
     company.legal_name = body.legal_name or None
     company.tax_number = body.tax_number or None
+    company.tax_name = body.tax_name or None
+    company.tax_number_label = body.tax_number_label or None
     company.address = body.address or None
     company.city = body.city or None
     company.country = body.country or None

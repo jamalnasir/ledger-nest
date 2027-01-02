@@ -187,6 +187,13 @@ export function BillPage() {
             ))}
           </Table.Tbody>
           <Table.Tfoot>
+            {data.prices_include_tax && (
+              <Table.Tr>
+                <Table.Td colSpan={6} ta="right" c="dimmed">
+                  Unit prices include tax
+                </Table.Td>
+              </Table.Tr>
+            )}
             <Table.Tr>
               <Table.Td colSpan={5} ta="right">
                 Subtotal
@@ -199,6 +206,14 @@ export function BillPage() {
               </Table.Td>
               <Table.Td ta="right">{money(data.tax_total)}</Table.Td>
             </Table.Tr>
+            {Number(data.reverse_tax_total) !== 0 && (
+              <Table.Tr>
+                <Table.Td colSpan={6} ta="right" c="dimmed">
+                  Reverse charge: {money(data.reverse_tax_total)} of tax is yours to account
+                  for. It is not paid to the vendor.
+                </Table.Td>
+              </Table.Tr>
+            )}
             <Table.Tr>
               <Table.Th colSpan={5} ta="right">
                 Total

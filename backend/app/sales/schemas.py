@@ -5,7 +5,7 @@ from typing import Annotated, Self
 from pydantic import BaseModel, EmailStr, Field, StringConstraints, model_validator
 
 from app.ledger.schemas import Amount, MoneyOut, Name
-from app.sales.models import InvoiceKind, InvoiceStatus, PaymentStatus
+from app.sales.models import InvoiceKind, InvoiceStatus, PaymentStatus, TaxKind
 
 Reference = Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)]
 Notes = Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)]
@@ -24,6 +24,7 @@ class CustomerIn(BaseModel):
     phone: Short | None = None
     address: Address | None = None
     tax_number: Short | None = None
+    country: Annotated[str, StringConstraints(pattern=r"^[A-Z]{2}$")] | None = None
     payment_terms_days: int = Field(default=30, ge=0, le=365)
     is_active: bool = True
 
@@ -35,6 +36,7 @@ class CustomerOut(BaseModel):
     phone: str | None
     address: str | None
     tax_number: str | None
+    country: str | None = None
     payment_terms_days: int
     is_active: bool
     # What the customer still owes on posted invoices.
@@ -46,17 +48,42 @@ class CustomerOut(BaseModel):
 
 class TaxRateIn(BaseModel):
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
-    rate: Percent
+    # Ignored for a group: its percentage is the sum of its components.
+    rate: Percent = Decimal(0)
+    kind: TaxKind = TaxKind.STANDARD
     # The liability account that holds the tax collected.
     account_id: int
+    # Where tax paid on purchases goes. Left out: the same account.
+    purchase_account_id: int | None = None
+    # The share of tax paid on purchases that can be claimed back.
+    recoverable_percent: Percent = Decimal(100)
+    # Other rates this one is made of, charged together. Empty for a single tax.
+    component_ids: list[int] = Field(default_factory=list, max_length=10)
     is_active: bool = True
+
+    @model_validator(mode="after")
+    def _kind_fits_rate(self) -> Self:
+        no_tax = (TaxKind.ZERO, TaxKind.EXEMPT, TaxKind.OUT_OF_SCOPE)
+        if self.kind in no_tax and self.rate:
+            raise ValueError("A zero-rated, exempt or out-of-scope rate is 0%")
+        if self.component_ids and self.kind is not TaxKind.STANDARD:
+            raise ValueError("Only a standard rate can be a group")
+        if len(set(self.component_ids)) != len(self.component_ids):
+            raise ValueError("A component is listed twice")
+        return self
 
 
 class TaxRateOut(BaseModel):
     id: int
     name: str
     rate: MoneyOut
+    kind: TaxKind
     account_id: int
+    purchase_account_id: int | None
+    recoverable_percent: MoneyOut
+    component_ids: list[int]
+    # Used on an invoice or a bill: its percentage, kind and components are then fixed.
+    in_use: bool
     is_active: bool
 
 
@@ -92,6 +119,8 @@ class InvoiceIn(BaseModel):
     # Optional tags for reports; they go on every line of the journal entry.
     branch_id: int | None = None
     department_id: int | None = None
+    # The unit prices already contain the tax.
+    prices_include_tax: bool = False
     lines: list[InvoiceLineIn] = Field(min_length=1, max_length=200)
 
     @model_validator(mode="after")
@@ -152,6 +181,7 @@ class InvoiceSummaryOut(BaseModel):
     reference: str | None
     branch_id: int | None
     department_id: int | None
+    prices_include_tax: bool
     subtotal: MoneyOut
     tax_total: MoneyOut
     total: MoneyOut

@@ -19,7 +19,14 @@ def _text(value: str) -> str:
     return value.encode("latin-1", errors="replace").decode("latin-1")
 
 
-def invoice_pdf(invoice: InvoiceOut, customer: Customer, company: Company, number: str) -> bytes:
+def invoice_pdf(
+    invoice: InvoiceOut,
+    customer: Customer,
+    company: Company,
+    number: str,
+    *,
+    reverse_charge: bool = False,
+) -> bytes:
     """One A4 page (more if there are many lines): who, what, and what is owed."""
     currency = company.base_currency
     places = money_places(currency)
@@ -41,11 +48,13 @@ def invoice_pdf(invoice: InvoiceOut, customer: Customer, company: Company, numbe
         pdf.set_text_color(*(_GREY if grey else (0, 0, 0)))
         pdf.multi_cell(width, size * 0.5, _text(text), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
+    tax_name = company.tax_name or "Tax"
+    number_label = company.tax_number_label or "Tax number"
     line(company.legal_name or company.name, size=16, style="B")
     seller = [
         company.address,
         " ".join(part for part in (company.city, company.country) if part),
-        company.tax_number and f"Tax registration number: {company.tax_number}",
+        company.tax_number and f"{number_label}: {company.tax_number}",
         " | ".join(part for part in (company.phone, company.email, company.website) if part),
     ]
     for detail in seller:
@@ -68,7 +77,10 @@ def invoice_pdf(invoice: InvoiceOut, customer: Customer, company: Company, numbe
 
     line("To", size=9, grey=True)
     line(customer.name, style="B")
-    for extra in (customer.address, customer.tax_number and f"Tax number: {customer.tax_number}"):
+    for extra in (
+        customer.address,
+        customer.tax_number and f"{number_label}: {customer.tax_number}",
+    ):
         if extra:
             line(extra)
     pdf.ln(6)
@@ -78,7 +90,7 @@ def invoice_pdf(invoice: InvoiceOut, customer: Customer, company: Company, numbe
     pdf.set_font("Helvetica", "B", 9)
     pdf.set_text_color(0, 0, 0)
     for heading, column, align in zip(
-        ("Description", "Quantity", "Unit price", "Tax", f"Amount ({currency})"),
+        ("Description", "Quantity", "Unit price", tax_name, f"Amount ({currency})"),
         columns,
         ("L", "R", "R", "R", "R"),
         strict=True,
@@ -109,8 +121,15 @@ def invoice_pdf(invoice: InvoiceOut, customer: Customer, company: Company, numbe
         pdf.cell(32, 7, money(amount), align="R", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
     total("Subtotal", invoice.subtotal)
-    if invoice.tax_total:
-        total("Tax", invoice.tax_total)
+    # Tax for each percentage, as tax invoices are asked to show it.
+    by_percent: dict[Decimal, Decimal] = {}
+    for item in invoice.lines:
+        if item.tax_amount:
+            by_percent[item.tax_percent] = (
+                by_percent.get(item.tax_percent, Decimal(0)) + item.tax_amount
+            )
+    for tax_percent, tax_amount in sorted(by_percent.items()):
+        total(f"{tax_name} {tax_percent.normalize():f}%", tax_amount)
     total(f"Total {currency}", invoice.total, bold=True)
     if invoice.status is InvoiceStatus.POSTED and invoice.kind is InvoiceKind.INVOICE:
         if invoice.amount_paid:
@@ -119,6 +138,15 @@ def invoice_pdf(invoice: InvoiceOut, customer: Customer, company: Company, numbe
             total("Credit applied", -invoice.amount_credited)
         if invoice.amount_paid or invoice.amount_credited:
             total(f"Still owed {currency}", invoice.balance, bold=True)
+
+    remarks = []
+    if invoice.prices_include_tax and invoice.tax_total:
+        remarks.append(f"Unit prices include {tax_name}.")
+    if reverse_charge:
+        remarks.append(f"Reverse charge: the customer accounts for the {tax_name}.")
+    if remarks:
+        pdf.ln(4)
+        line(" ".join(remarks), size=9, grey=True)
 
     if invoice.notes:
         pdf.ln(6)

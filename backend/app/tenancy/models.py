@@ -160,6 +160,10 @@ class Company(IdMixin, TenantScoped, TimestampMixin, Base):
     # The currency the books are kept in. It cannot change once entries are posted.
     base_currency: Mapped[str] = mapped_column(String(3), default="USD")
     tax_number: Mapped[str | None] = mapped_column(String(50))
+    # What the tax is called where the company is (VAT, GST, sales tax), and what its
+    # registration number is called (TRN, VAT number, ABN). Empty: "Tax", "Tax number".
+    tax_name: Mapped[str | None] = mapped_column(String(30))
+    tax_number_label: Mapped[str | None] = mapped_column(String(50))
     address: Mapped[str | None] = mapped_column(String(500))
     city: Mapped[str | None] = mapped_column(String(100))
     # ISO 3166-1 alpha-2, such as AE.

@@ -49,6 +49,8 @@ class Vendor(IdMixin, CompanyScoped, TimestampMixin, Base):
     phone: Mapped[str | None] = mapped_column(String(50))
     address: Mapped[str | None] = mapped_column(String(500))
     tax_number: Mapped[str | None] = mapped_column(String(50))
+    # Two-letter country code, for tax reports and electronic invoices.
+    country: Mapped[str | None] = mapped_column(String(2))
     # Days from the bill date to the due date, used when a bill gives no due date.
     payment_terms_days: Mapped[int] = mapped_column(default=30)
     is_active: Mapped[bool] = mapped_column(default=True)
@@ -123,6 +125,11 @@ class Bill(IdMixin, CompanyScoped, Base):
     # Optional tags, copied to every line of the journal entry when it is posted.
     branch_id: Mapped[int | None] = mapped_column(BigId)
     department_id: Mapped[int | None] = mapped_column(BigId)
+    # The unit prices on the lines already contain the tax.
+    prices_include_tax: Mapped[bool] = mapped_column(default=False)
+    # Tax the company owes itself on reverse-charge lines. It is not part of `total`,
+    # because the vendor is not paid it.
+    reverse_tax_total: Mapped[Money] = mapped_column(default=Decimal(0))
     subtotal: Mapped[Money] = mapped_column(default=Decimal(0))
     tax_total: Mapped[Money] = mapped_column(default=Decimal(0))
     total: Mapped[Money] = mapped_column(default=Decimal(0))
@@ -172,6 +179,8 @@ class BillLine(IdMixin, CompanyScoped, Base):
     tax_percent: Mapped[Decimal] = mapped_column(Numeric(7, 4), default=Decimal(0))
     amount: Mapped[Money]
     tax_amount: Mapped[Money] = mapped_column(default=Decimal(0))
+    # Tax the company accounts for itself on a reverse-charge line.
+    reverse_tax_amount: Mapped[Money] = mapped_column(default=Decimal(0))
 
 
 class PaymentStatus(enum.StrEnum):
@@ -311,6 +320,7 @@ class PurchaseOrder(IdMixin, CompanyScoped, Base):
     expected_date: Mapped[date | None] = mapped_column(Date)
     reference: Mapped[str | None] = mapped_column(String(100))
     notes: Mapped[str | None] = mapped_column(String(1000))
+    prices_include_tax: Mapped[bool] = mapped_column(default=False)
     subtotal: Mapped[Money] = mapped_column(default=Decimal(0))
     tax_total: Mapped[Money] = mapped_column(default=Decimal(0))
     total: Mapped[Money] = mapped_column(default=Decimal(0))

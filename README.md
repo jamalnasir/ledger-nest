@@ -59,6 +59,18 @@ and run with Docker Compose.
   - a vendor's invoice number can be posted only once, so a bill is not entered twice
   - payments made against bills, and prepayments
   - aged payables as of any date
+- Tax, for any country: VAT, GST, sales tax or another tax are all set up as rates
+  - kinds of rate: standard, zero-rated, exempt, out of scope, reverse charge
+  - groups for taxes charged together, such as a federal and a state tax, each posted to
+    its own account
+  - prices with tax added or with tax included
+  - a share of tax on purchases that can be claimed back; the rest is added to the cost
+  - the reverse charge on bills: the tax is both owed and claimed
+  - starting rates for seventeen countries, to check and change; what the tax and its
+    registration number are called is set for each company
+  - a tax report by rate for any dates, which agrees with the ledger
+  - invoices show tax for each percentage, and can be downloaded as an electronic invoice
+    (UBL 2.1, laid out after EN 16931)
 - Banking:
   - bank accounts linked to ledger accounts
   - statement import from CSV, with lines imported before skipped
@@ -121,6 +133,7 @@ stack sends email to Mailpit, at <http://localhost:8025>.
 | `backend/app/purchases` | Vendors, purchase orders, bills, payments made, aged payables |
 | `backend/app/banking` | Bank accounts, statement import, matching, reconciliation |
 | `backend/app/reports` | Cash flow statement and the dashboard |
+| `backend/app/tax` | Tax calculation, country presets, tax report, electronic invoices |
 | `backend/alembic` | Database migrations |
 | `frontend/src` | React app: `api`, `components`, `features`, `i18n`, `routes`, `utils` |
 | `frontend/e2e` | Browser tests (Playwright) |
@@ -171,6 +184,8 @@ Done:
 6. Reports: cash flow, comparisons, exports, dashboard
 7. Companies, branches and departments, roles of your own, posting limits, two-factor
    sign-in, document numbers, opening balances, Arabic with right-to-left layout
+8. Tax for any country: kinds of rate, groups, tax-inclusive prices, reverse charge,
+   country presets, tax report, electronic invoices
 
 Not built yet:
 
@@ -180,7 +195,10 @@ Not built yet:
 - Goods received against a purchase order, and part-billing an order
 - Bank feeds, and matching one statement line to several entries
 - Inventory, fixed asset registers, budgets, recurring documents
-- VAT returns and tax invoices, payroll, consolidation across companies
+- Tax returns in each country's own layout, and filing them; sending electronic invoices
+  through a network such as Peppol; national rules on top of EN 16931
+- Withholding tax, and tax worked out on cash received rather than on invoices
+- Payroll, consolidation across companies
 - Arabic for every screen and for PDFs
 - Opening balances for each customer and vendor
 
