@@ -22,6 +22,7 @@ import { apiFetch } from '../../api/client.ts'
 import type { LedgerAccount } from '../../api/ledger-types.ts'
 import type { PayrollRun, PayrollSummary } from '../../api/planning-types.ts'
 import { can } from '../../api/types.ts'
+import { ApprovalBar } from '../../components/ApprovalBar.tsx'
 import { DeleteButton } from '../../components/DeleteButton.tsx'
 import { FormError } from '../../components/FormError.tsx'
 import { VoidDialog } from '../../components/VoidDialog.tsx'
@@ -323,6 +324,7 @@ function RunDetail({ runId, onChanged, onDeleted }: DetailProps) {
         </Group>
       </Group>
       <FormError error={remove.error} />
+      {data.status === 'draft' && <ApprovalBar kind="payroll" documentId={data.id} />}
       <Table.ScrollContainer minWidth={680}>
         <Table verticalSpacing="xs" aria-label="Pay lines">
           <Table.Thead>

@@ -4,6 +4,7 @@ import smtplib
 from typing import Any
 
 from celery import Celery
+from celery.schedules import crontab
 
 from app.core import mail
 from app.core.config import get_settings
@@ -18,6 +19,10 @@ celery_app.conf.update(
     timezone="UTC",
     task_acks_late=True,
     broker_connection_retry_on_startup=True,
+    # Run by `celery beat`, or by a worker started with `-B`.
+    beat_schedule={
+        "automation-daily": {"task": "automation.run_due", "schedule": crontab(hour=5, minute=0)}
+    },
 )
 
 
@@ -36,3 +41,12 @@ def ping() -> str:
 def send_email_task(payload: dict[str, Any]) -> None:
     """Sends one email. A server that cannot be reached is tried again, for a few hours."""
     mail.deliver(mail.from_payload(payload))
+
+
+@celery_app.task(name="automation.run_due")  # type: ignore[untyped-decorator]
+def run_automation_task() -> int:
+    """Runs every company's active automation rules: reminders and recurring invoices."""
+    from app import models  # noqa: F401, PLC0415 (every table must be known to the mapper)
+    from app.automation.service import run_all_due  # noqa: PLC0415
+
+    return run_all_due()

@@ -7,6 +7,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.approvals.service import check_approved
 from app.core.db import utcnow_seconds
 from app.ledger import journals, numbering
 from app.ledger.accounts import has_children
@@ -123,6 +124,7 @@ def post_run(session: Session, actor: Actor, run: PayrollRun, body: PayrollPostI
     if run.status is not PayrollStatus.DRAFT:
         raise HTTPException(status.HTTP_409_CONFLICT, "This run is already posted")
     check_second_person(session, actor, run.created_by_id, "payroll run")
+    check_approved(session, "payroll", run.id, run.gross + run.employer_cost)
     if run.gross + run.employer_cost <= 0:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,

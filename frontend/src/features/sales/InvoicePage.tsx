@@ -20,6 +20,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { apiDownload, apiFetch } from '../../api/client.ts'
 import type { Invoice } from '../../api/sales-types.ts'
 import { can } from '../../api/types.ts'
+import { ApprovalBar } from '../../components/ApprovalBar.tsx'
 import { FormError } from '../../components/FormError.tsx'
 import { formatDate } from '../../utils/dates.ts'
 import { fromUnits, toUnits } from '../../utils/decimal.ts'
@@ -182,6 +183,7 @@ export function InvoicePage() {
       </Group>
 
       <FormError error={post.error ?? unapply.error ?? pdf.error ?? xml.error} />
+      {data.status === 'draft' && <ApprovalBar kind={data.kind} documentId={data.id} />}
       {data.sent_at && (
         <Text c="dimmed" size="sm">
           Last emailed to the customer on {new Date(data.sent_at).toLocaleDateString()}.

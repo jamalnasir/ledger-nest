@@ -49,6 +49,9 @@ class Settings(BaseSettings):
     # Lets a monitoring system read request counters at /api/metrics, with this value as
     # its bearer token. Empty: the address does not exist.
     metrics_token: SecretStr = SecretStr("")
+    # Offers the test payment provider, which takes no money. It is always offered
+    # outside production; switch it on in production only to try the flow.
+    payment_test_provider: bool = False
 
     # AI features are off unless a provider is named here, and then only for the
     # companies whose admin has allowed them. They send what they read (a bill, line

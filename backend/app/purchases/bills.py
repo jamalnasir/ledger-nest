@@ -8,6 +8,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.approvals.service import check_approved
 from app.core.db import utcnow_seconds
 from app.inventory import postings as stock_postings
 from app.inventory import stock
@@ -388,6 +389,14 @@ def post_bill(session: Session, actor: Actor, bill: Bill) -> Bill:
     # Locking the vendor makes two postings of the same vendor invoice wait for each other.
     vendor = get_vendor(session, bill.vendor_id, lock=True)
     check_can_post_document(session, actor.tenant_id)
+    check_approved(
+        session,
+        bill.kind.value,
+        bill.id,
+        exchange.to_base(
+            bill.total, bill.exchange_rate, tenant_money_places(session, actor.tenant_id)
+        ),
+    )
     _check_not_entered_before(session, bill, vendor)
     payable = payable_account(session)
     if any(line.account_id == payable.id for line in bill.lines):

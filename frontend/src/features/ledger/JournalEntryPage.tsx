@@ -19,6 +19,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { apiFetch } from '../../api/client.ts'
 import type { JournalEntry } from '../../api/ledger-types.ts'
 import { can } from '../../api/types.ts'
+import { ApprovalBar } from '../../components/ApprovalBar.tsx'
 import { FormError } from '../../components/FormError.tsx'
 import { formatDate, todayIso } from '../../utils/dates.ts'
 import { fromUnits, toUnits } from '../../utils/decimal.ts'
@@ -148,6 +149,7 @@ export function JournalEntryPage() {
       </Group>
 
       <FormError error={post.error} />
+      {data.status === 'draft' && <ApprovalBar kind="journal_entry" documentId={data.id} />}
       {data.is_closing && (
         <Alert color="blue" variant="light">
           This is a year-end closing entry. To undo it, reopen the financial year on the{' '}

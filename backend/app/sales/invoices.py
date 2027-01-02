@@ -8,6 +8,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.approvals.service import check_approved
 from app.core.config import get_settings
 from app.core.db import utcnow_seconds
 from app.core.mail import Attachment, Email
@@ -369,6 +370,14 @@ def post_invoice(session: Session, actor: Actor, invoice: Invoice) -> Invoice:
             f"With a total of zero, this {noun} cannot be posted",
         )
     check_can_post_document(session, actor.tenant_id)
+    check_approved(
+        session,
+        invoice.kind.value,
+        invoice.id,
+        exchange.to_base(
+            invoice.total, invoice.exchange_rate, tenant_money_places(session, actor.tenant_id)
+        ),
+    )
     customer = get_customer(session, invoice.customer_id)
     receivable = receivable_account(session)
     rate_ids = {line.tax_rate_id for line in invoice.lines if line.tax_rate_id is not None}

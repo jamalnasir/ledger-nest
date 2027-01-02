@@ -72,6 +72,16 @@ and run with Docker Compose.
   profit of each; unbilled time turned into a draft invoice
 - Payroll: pay runs received from an HR or payroll system (or pasted in) as drafts, then
   checked and posted as one entry. Pay itself is not worked out here
+- Approval workflows: for each kind of document, an amount from which a senior member
+  must approve it before it is posted; nobody approves their own request, and a draft
+  changed afterwards needs approving again
+- Automation: rules that run once a day, or when asked: reminders by email for overdue
+  invoices, and invoices made again every week, month, quarter or year
+- Portals: a secret link gives a customer their invoices to download and pay, or a
+  vendor their bills and what has been paid, with no account
+- Online payment: a customer pays an invoice through a payment provider from the
+  portal, and the payment is recorded when the provider's signed notification arrives.
+  Stripe Checkout is built in; other providers are one class each
 - Sales and receivables:
   - customers with payment terms, and tax rates
   - quotations: drafted, sent, accepted or declined, as PDF, and turned into an invoice
@@ -193,6 +203,9 @@ stack sends email to Mailpit, at <http://localhost:8025>.
 | `backend/app/loans` | Loans, repayment schedules, instalments |
 | `backend/app/projects` | Projects, time entries, invoicing time |
 | `backend/app/payroll` | Payroll runs received from an HR system, and their posting |
+| `backend/app/approvals` | Approval rules and requests |
+| `backend/app/automation` | Automation rules and the daily run |
+| `backend/app/portal` | Portal links, the public portal, payment providers |
 | `backend/app/tax` | Tax calculation, country presets, tax report, electronic invoices |
 | `backend/alembic` | Database migrations |
 | `frontend/src` | React app: `api`, `components`, `features`, `i18n`, `routes`, `utils` |
@@ -311,6 +324,7 @@ Done:
 13. Fixed assets and depreciation; documents in foreign currencies with exchange gains,
     losses and revaluation
 14. Budgets, loans, projects with time, and payroll runs from an HR system
+15. Approval workflows, automation rules, customer and vendor portals, online payment
 
 Not built yet:
 
@@ -334,6 +348,9 @@ Not built yet:
 - Budgets by branch or department, loans with irregular repayments, and project tags on
   single lines rather than whole documents
 - Taking payment for plans, and a way for an organisation to change its own plan
+- Approval in several steps, and emails to approvers; refunds and part payments through
+  the payment provider; vendors uploading invoices in their portal; automation rules
+  beyond reminders and recurring invoices
 - Arabic for every screen and for PDFs
 - Opening balances for each customer and vendor
 

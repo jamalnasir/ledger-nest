@@ -25,6 +25,10 @@ import { RevaluationPage } from '../features/ledger/RevaluationPage.tsx'
 import { BudgetsPage } from '../features/ledger/BudgetsPage.tsx'
 import { LoansPage } from '../features/ledger/LoansPage.tsx'
 import { PayrollPage } from '../features/payroll/PayrollPage.tsx'
+import { PayTestPage, PortalPage } from '../features/portal/PortalPage.tsx'
+import { ApprovalsPage } from '../features/settings/ApprovalsPage.tsx'
+import { AutomationPage } from '../features/settings/AutomationPage.tsx'
+import { PortalSettingsPage } from '../features/settings/PortalSettingsPage.tsx'
 import { ProjectPage } from '../features/projects/ProjectPage.tsx'
 import { ProjectsPage } from '../features/projects/ProjectsPage.tsx'
 import { BillFormPage } from '../features/purchases/BillFormPage.tsx'
@@ -95,6 +99,7 @@ const BUILT = [
   '/purchases',
   '/inventory',
   '/projects',
+  '/approvals',
   '/payroll',
   '/banking',
   '/reports',
@@ -108,6 +113,9 @@ export const router = createBrowserRouter([
   { path: '/reset-password', element: <ResetPasswordPage /> },
   { path: '/verify-email', element: <VerifyEmailPage /> },
   { path: '/accept-invitation', element: <AcceptInvitationPage /> },
+  // What a customer or vendor opens with their secret link: no account, no menu.
+  { path: '/portal/:token', element: <PortalPage /> },
+  { path: '/pay/test', element: <PayTestPage /> },
   {
     element: <SignedOutOnly />,
     children: [
@@ -322,6 +330,23 @@ export const router = createBrowserRouter([
               element: <ComingSoon title={item.label} summary={item.summary} />,
             })),
           { path: 'items', element: <ItemsPage /> },
+          { path: 'approvals', element: <ApprovalsPage /> },
+          {
+            path: 'settings/automation',
+            element: (
+              <RequireRole minimum="admin">
+                <AutomationPage />
+              </RequireRole>
+            ),
+          },
+          {
+            path: 'settings/portal',
+            element: (
+              <RequireRole minimum="admin">
+                <PortalSettingsPage />
+              </RequireRole>
+            ),
+          },
           {
             path: 'projects',
             element: (

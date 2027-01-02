@@ -17,6 +17,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { apiFetch } from '../../api/client.ts'
 import type { Bill } from '../../api/purchases-types.ts'
 import { can } from '../../api/types.ts'
+import { ApprovalBar } from '../../components/ApprovalBar.tsx'
 import { FormError } from '../../components/FormError.tsx'
 import { formatDate } from '../../utils/dates.ts'
 import { fromUnits, toUnits } from '../../utils/decimal.ts'
@@ -159,6 +160,7 @@ export function BillPage() {
       </Group>
 
       <FormError error={post.error ?? unapply.error} />
+      {data.status === 'draft' && <ApprovalBar kind={data.kind} documentId={data.id} />}
 
       <Table.ScrollContainer minWidth={680}>
         <Table verticalSpacing="sm">

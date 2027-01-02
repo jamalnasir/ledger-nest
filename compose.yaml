@@ -22,6 +22,7 @@ x-backend: &backend
     APP_URL: ${APP_URL:-http://localhost:8080}
     METRICS_TOKEN: ${METRICS_TOKEN:-}
     AI_PROVIDER: ${AI_PROVIDER:-none}
+    PAYMENT_TEST_PROVIDER: ${PAYMENT_TEST_PROVIDER:-false}
     AI_MODEL: ${AI_MODEL:-}
     AI_API_KEY: ${AI_API_KEY:-}
     ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
@@ -77,7 +78,9 @@ services:
 
   worker:
     <<: *backend
-    command: ["celery", "-A", "app.worker", "worker", "--loglevel=INFO"]
+    # -B also runs the scheduler, which starts the daily automation run.
+    command:
+      ["celery", "-A", "app.worker", "worker", "-B", "-s", "/tmp/celerybeat-schedule", "--loglevel=INFO"]
     healthcheck:
       test: ["CMD-SHELL", "celery -A app.worker inspect ping -d celery@$$HOSTNAME"]
       interval: 30s

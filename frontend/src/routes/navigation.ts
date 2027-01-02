@@ -77,6 +77,11 @@ export const navigation: NavigationItem[] = [
     summary: 'Payroll runs from your HR system, checked and posted to the books.',
   },
   {
+    path: '/approvals',
+    label: 'Approvals',
+    summary: 'Documents waiting for someone to approve them, and the rules for that.',
+  },
+  {
     path: '/inventory',
     module: 'inventory',
     label: 'Inventory',
@@ -140,6 +145,18 @@ export const settingsNavigation: NavigationItem[] = [
     path: '/settings/roles',
     label: 'Roles',
     summary: 'Roles of your own, with a level for each part of the application.',
+    minimumRole: 'admin',
+  },
+  {
+    path: '/settings/automation',
+    label: 'Automation',
+    summary: 'Reminders for overdue invoices, and invoices made again on a schedule.',
+    minimumRole: 'admin',
+  },
+  {
+    path: '/settings/portal',
+    label: 'Portals and payment',
+    summary: 'Links for customers and vendors to see their documents, and paying online.',
     minimumRole: 'admin',
   },
   {

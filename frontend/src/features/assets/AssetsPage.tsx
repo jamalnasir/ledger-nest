@@ -353,7 +353,9 @@ export function AssetsPage() {
         title={editing === 'new' ? 'New asset' : 'Edit asset'}
         size="lg"
       >
-        {editing !== null && (
+        {/* The form starts from the usual accounts, so it waits for the chart. */}
+        {editing !== null && !accounts.data && <Loader aria-label="Loading accounts" />}
+        {editing !== null && accounts.data && (
           <AssetForm asset={editing === 'new' ? null : editing} accounts={postable} onDone={done} />
         )}
       </Modal>

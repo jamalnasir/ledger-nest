@@ -123,6 +123,9 @@ export function LoansPage() {
       )}
 
       <Modal opened={adding} onClose={() => setAdding(false)} title="New loan" size="lg">
+        {/* The form starts from the usual accounts, so it waits for the chart. */}
+        {accounts.length === 0 && <Loader aria-label="Loading accounts" />}
+        {accounts.length > 0 && (
         <LoanForm
           accounts={accounts}
           onDone={async (loan) => {
@@ -131,6 +134,7 @@ export function LoansPage() {
             setOpenId(loan.id)
           }}
         />
+        )}
       </Modal>
     </Stack>
   )

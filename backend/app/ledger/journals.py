@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.approvals.service import check_approved
 from app.core.db import utcnow_seconds
 from app.ledger.accounts import has_children
 from app.ledger.approvals import check_post_limit, check_second_person
@@ -264,6 +265,7 @@ def post_entry(
         # document; a reversal is one step and has no separate preparer.
         if entry.source_type is None and entry.reverses_id is None:
             check_second_person(session, actor, entry.created_by_id, "entry")
+            check_approved(session, "journal_entry", entry.id, debit)
 
     account_ids = {line.account_id for line in entry.lines}
     checked: list[Account] = []
