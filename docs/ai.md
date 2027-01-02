@@ -15,3 +15,12 @@ through the usual forms.
 The provider code has tests for the request each provider is sent, but it has not been
 run against the live services in this repository's CI, which has no keys. Use "Test the
 connection" after connecting one.
+
+## Ask the books
+
+The assistant answers a question from a summary of the company's figures that LedgerNest
+works out and sends with the question: cash, income and expenses by month, what customers
+owe and vendors are owed with the largest names, the biggest expense accounts, the cash
+forecast, and counts of drafts and entries to check. It is not given the ledger to search
+and cannot change anything. Its answer can be wrong: it is a reading of those figures, not
+a report. Every question is recorded with the other AI calls.

@@ -62,10 +62,11 @@ password is public, so keep demo mode off on any installation that holds real da
   approval rules by amount, two-factor sign-in, and an append-only audit log.
 - **Automation and self-service.** Overdue reminders, recurring invoices, and portals
   where customers pay invoices online and vendors see their bills.
-- **Reports.** Trial balance, profit and loss, balance sheet, cash flow, a dashboard, and
-  CSV export.
-- **Optional AI.** Reads bills and receipts and suggests accounts and bank matches,
-  through a provider you choose. It is off by default, and nothing it proposes is saved
+- **Reports.** Trial balance, profit and loss, balance sheet, cash flow, a dashboard,
+  consolidation across companies, a cash forecast, entries worth a second look, and CSV
+  export.
+- **Optional AI.** Reads bills and receipts, suggests accounts and bank matches, and
+  answers questions about the books, through a provider you choose. It is off by default, and nothing it proposes is saved
   without a person.
 - **Multi-tenant and bilingual.** Many organisations in one database, kept apart at three
   levels; English and Arabic, with right-to-left layout.
@@ -233,15 +234,16 @@ More in [docs/architecture.md](docs/architecture.md).
 
 Built so far: the ledger, sales, purchases, banking, reports, tax, inventory, fixed
 assets, foreign currency, budgets, loans, projects, payroll postings, approvals,
-automation, portals and online payment.
+automation, portals, online payment, consolidation, revenue recognition, a cash
+forecast, and an assistant that answers questions about the books.
 
-Next:
+Not built yet, among others:
 
-- An accounting assistant that answers questions about the books
-- Cash-flow forecasting, and warnings about unusual entries and late payers
-- Consolidation across the companies of an organisation
-- Revenue recognition schedules
-- A portal for outside accountants
+- Bank feeds, and bank accounts held in a foreign currency
+- Tax returns in each country's own layout, and filing them
+- Taking out balances between companies in consolidation
+- Working pay out: that stays with the HR system
+- Arabic for every screen and for PDFs
 
 The full list, including what is not built, is in [docs/roadmap.md](docs/roadmap.md).
 

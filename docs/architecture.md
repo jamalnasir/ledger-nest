@@ -29,6 +29,7 @@ How the code is laid out, and how organisations and companies are kept apart.
 | `backend/app/approvals` | Approval rules and requests |
 | `backend/app/automation` | Automation rules and the daily run |
 | `backend/app/portal` | Portal links, the public portal, payment providers |
+| `backend/app/insights` | Consolidation, revenue schedules, cash forecast, entries to check, accountant's screen |
 | `backend/app/tax` | Tax calculation, country presets, tax report, electronic invoices |
 | `backend/alembic` | Database migrations |
 | `frontend/src` | React app: `api`, `components`, `features`, `i18n`, `routes`, `utils` |

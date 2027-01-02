@@ -74,6 +74,20 @@ Everything LedgerNest does today, area by area. The [README](../README.md) has t
 - Online payment: a customer pays an invoice through a payment provider from the
   portal, and the payment is recorded when the provider's signed notification arrives.
   Stripe Checkout is built in; other providers are one class each
+- Consolidation: the companies of an organisation added together account by account, in
+  one currency
+- Revenue recognition: income of an invoice held back as a liability and released in
+  equal parts over the months it covers
+- Cash forecast: the bank balance week by week, from open invoices as each customer
+  usually pays, open bills and loan instalments; and a list of customers by how late
+  they pay
+- Entries to check: manual entries on a weekend, for a round amount or to a control
+  account, entries posted long after their date, amounts far above what an account
+  usually sees, and a vendor billing the same amount twice in a week
+- Ask the books: a question in plain words, answered by the company's AI provider from
+  a summary of its figures
+- My organisations: for someone who belongs to several organisations, such as an
+  outside accountant, each with its cash, overdue amounts and what is waiting
 - Sales and receivables:
   - customers with payment terms, and tax rates
   - quotations: drafted, sent, accepted or declined, as PDF, and turned into an invoice

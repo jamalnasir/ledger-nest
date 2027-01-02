@@ -41,6 +41,7 @@ export const navigation: NavigationItem[] = [
       { path: '/sales/quotations', label: 'Quotations' },
       { path: '/sales/customers', label: 'Customers' },
       { path: '/sales/payments', label: 'Payments received' },
+      { path: '/sales/deferred', label: 'Deferred revenue' },
       { path: '/sales/settings', label: 'Tax rates and settings' },
     ],
   },
@@ -75,6 +76,17 @@ export const navigation: NavigationItem[] = [
     module: 'ledger',
     label: 'Payroll',
     summary: 'Payroll runs from your HR system, checked and posted to the books.',
+  },
+  {
+    path: '/assistant',
+    module: 'reports',
+    label: 'Ask the books',
+    summary: 'Ask a question about your figures in your own words.',
+  },
+  {
+    path: '/clients',
+    label: 'My organisations',
+    summary: 'Every organisation you belong to, with what is waiting in each.',
   },
   {
     path: '/approvals',
@@ -113,6 +125,9 @@ export const navigation: NavigationItem[] = [
       { path: '/reports/aged-payables', label: 'Aged payables' },
       { path: '/reports/tax', label: 'Tax report' },
       { path: '/reports/items', label: 'Sales by item' },
+      { path: '/reports/forecast', label: 'Cash forecast' },
+      { path: '/reports/check', label: 'Entries to check' },
+      { path: '/reports/consolidated', label: 'Consolidated' },
     ],
   },
 ]

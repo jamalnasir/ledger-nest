@@ -6,6 +6,7 @@ const TABS = [
   { value: '/sales/quotations', label: 'Quotations' },
   { value: '/sales/customers', label: 'Customers' },
   { value: '/sales/payments', label: 'Payments received' },
+  { value: '/sales/deferred', label: 'Deferred revenue' },
   { value: '/sales/settings', label: 'Tax rates and settings' },
 ]
 

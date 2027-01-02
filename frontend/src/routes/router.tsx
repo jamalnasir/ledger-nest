@@ -63,7 +63,15 @@ import { StockPage } from '../features/inventory/StockPage.tsx'
 import { TransferFormPage } from '../features/inventory/TransferFormPage.tsx'
 import { TransferListPage, TransferPage } from '../features/inventory/TransferPages.tsx'
 import { WarehousesPage } from '../features/inventory/WarehousesPage.tsx'
+import { AssistantPage } from '../features/insights/AssistantPage.tsx'
+import {
+  AnomaliesPage,
+  ClientsPage,
+  ConsolidationPage,
+  ForecastPage,
+} from '../features/insights/InsightsPages.tsx'
 import { ItemsPage } from '../features/items/ItemsPage.tsx'
+import { RevenueSchedulesPage } from '../features/sales/RevenueSchedulesPage.tsx'
 import { ExpenseFormPage } from '../features/purchases/ExpenseFormPage.tsx'
 import { ExpenseListPage } from '../features/purchases/ExpenseListPage.tsx'
 import { ExpensePage } from '../features/purchases/ExpensePage.tsx'
@@ -100,6 +108,8 @@ const BUILT = [
   '/inventory',
   '/projects',
   '/approvals',
+  '/assistant',
+  '/clients',
   '/payroll',
   '/banking',
   '/reports',
@@ -176,6 +186,9 @@ export const router = createBrowserRouter([
               { path: 'aged-payables', element: <AgedPayablesPage /> },
               { path: 'tax', element: <TaxReportPage /> },
               { path: 'items', element: <ItemReportPage /> },
+              { path: 'forecast', element: <ForecastPage /> },
+              { path: 'check', element: <AnomaliesPage /> },
+              { path: 'consolidated', element: <ConsolidationPage /> },
             ],
           },
           { path: 'banking', element: <BankAccountsPage /> },
@@ -320,6 +333,7 @@ export const router = createBrowserRouter([
                 ),
               },
               { path: 'payments/:paymentId', element: <PaymentPage /> },
+              { path: 'deferred', element: <RevenueSchedulesPage /> },
               { path: 'settings', element: <SalesSettingsPage /> },
             ],
           },
@@ -331,6 +345,18 @@ export const router = createBrowserRouter([
             })),
           { path: 'items', element: <ItemsPage /> },
           { path: 'approvals', element: <ApprovalsPage /> },
+          {
+            path: 'assistant',
+            element: (
+              <RequireLevel module="reports" level="view">
+                <AssistantPage />
+              </RequireLevel>
+            ),
+          },
+          {
+            path: 'clients',
+            element: <ClientsPage />,
+          },
           {
             path: 'settings/automation',
             element: (

@@ -13,6 +13,7 @@ from app.banking import models as banking_models
 from app.budgets import models as budgets_models
 from app.core.db import Base
 from app.currency import models as currency_models
+from app.insights import models as insights_models
 from app.inventory import models as inventory_models
 from app.items import models as items_models
 from app.ledger import models as ledger_models
@@ -39,6 +40,7 @@ __all__ = [
     "payroll_models",
     "projects_models",
     "currency_models",
+    "insights_models",
     "inventory_models",
     "items_models",
     "ledger_models",

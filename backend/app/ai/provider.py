@@ -17,7 +17,7 @@ from typing import Any, Literal, Protocol
 
 import anthropic
 
-Task = Literal["read_document", "suggest_accounts", "suggest_bank_match"]
+Task = Literal["read_document", "suggest_accounts", "suggest_bank_match", "assistant"]
 
 
 @dataclass(frozen=True)
@@ -417,6 +417,20 @@ class FakeProvider:
             return AIResult(data=data, model=self.model, input_tokens=100, output_tokens=50)
         # The other tasks carry their facts in `text` as JSON; answer from those alone.
         facts = json.loads(text[text.index("{") :])
+        if task == "assistant":
+            asked = json.loads(text)
+            known = asked["figures"]
+            return AIResult(
+                data={
+                    "answer": f"{known['company']} has {known['currency']} {known['cash_in_bank']} "
+                    f"in the bank and has made {known['profit_this_year']} this year. "
+                    f"You asked: {asked['question']}",
+                    "figures_used": ["cash_in_bank", "profit_this_year"],
+                },
+                model=self.model,
+                input_tokens=200,
+                output_tokens=40,
+            )
         if task == "suggest_accounts":
             accounts = facts["accounts"]
             suggestions = []

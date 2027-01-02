@@ -27,6 +27,9 @@ Done:
     losses and revaluation
 14. Budgets, loans, projects with time, and payroll runs from an HR system
 15. Approval workflows, automation rules, customer and vendor portals, online payment
+16. Consolidation, revenue recognition, a cash forecast, late payers, entries to check,
+    an assistant that answers questions about the books, and a screen for accountants
+    with several clients
 
 Not built yet:
 
@@ -46,7 +49,12 @@ Not built yet:
   through a network such as Peppol; national rules on top of EN 16931
 - Withholding tax, and tax worked out on cash received rather than on invoices
 - Working pay out (tax, leave, payslips): that belongs to the HR system, which sends its
-  runs to `POST /api/v1/payroll/runs`; consolidation across companies
+  runs to `POST /api/v1/payroll/runs`
+- In consolidation: taking out balances between the companies, and converting at
+  different rates for the balance sheet and the profit and loss
+- Revenue recognised by milestones or usage rather than evenly by month
+- A forecast that includes sales not yet invoiced, payroll and tax payments
+- An assistant that can look up single documents or make entries
 - Budgets by branch or department, loans with irregular repayments, and project tags on
   single lines rather than whole documents
 - Taking payment for plans, and a way for an organisation to change its own plan
