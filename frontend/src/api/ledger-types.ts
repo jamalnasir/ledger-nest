@@ -17,6 +17,8 @@ export interface LedgerAccount {
   is_active: boolean
   /** Where the account goes on the cash flow statement; null is the default for its type. */
   cash_flow: CashFlowSection | null
+  /** A balance or trade with another company of the group: left out of consolidation. */
+  is_intercompany: boolean
 }
 
 export type CashFlowSection = 'operating' | 'investing' | 'financing'

@@ -175,6 +175,9 @@ export interface CustomerStatementLine {
 export interface CustomerStatement {
   customer_id: number
   customer_name: string
+  /** The currency of every amount, and the currencies the customer has documents in. */
+  currency: string
+  currencies: string[]
   date_from: string
   date_to: string
   opening_balance: string

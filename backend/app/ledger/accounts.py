@@ -19,6 +19,7 @@ def to_account_out(account: Account) -> AccountOut:
         parent_id=account.parent_id,
         is_active=account.is_active,
         cash_flow=account.cash_flow,
+        is_intercompany=account.is_intercompany,
     )
 
 
@@ -99,7 +100,13 @@ def _check_parent(session: Session, account: Account, parent_id: int) -> None:
 
 def create_account(session: Session, actor: Actor, body: AccountCreateIn) -> Account:
     _check_code_is_free(session, body.code)
-    account = Account(code=body.code, name=body.name, type=body.type, cash_flow=body.cash_flow)
+    account = Account(
+        code=body.code,
+        name=body.name,
+        type=body.type,
+        cash_flow=body.cash_flow,
+        is_intercompany=body.is_intercompany,
+    )
     if body.parent_id is not None:
         _check_parent(session, account, body.parent_id)
         account.parent_id = body.parent_id
@@ -139,6 +146,9 @@ def update_account(
     if body.cash_flow != account.cash_flow:
         changes["cash_flow"] = {"from": account.cash_flow, "to": body.cash_flow}
         account.cash_flow = body.cash_flow
+    if body.is_intercompany != account.is_intercompany:
+        changes["is_intercompany"] = {"from": account.is_intercompany, "to": body.is_intercompany}
+        account.is_intercompany = body.is_intercompany
     if changes:
         audit(session, actor, "account.updated", "account", account.id, changes)
     return account

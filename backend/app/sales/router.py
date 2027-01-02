@@ -107,6 +107,7 @@ def get_customer_statement(
     access: TenantAccessDep,
     date_from: date | None = None,
     date_to: date | None = None,
+    currency: Annotated[str | None, Query(pattern=r"^[A-Z]{3}$")] = None,
 ) -> CustomerStatementOut:
     """The customer's invoices, credit notes and payments between two dates, with a
     running balance (this calendar year so far if the dates are left out).
@@ -118,7 +119,7 @@ def get_customer_statement(
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, "The start date is after the end date"
         )
-    return reports.customer_statement(access.session, customer, start, end)
+    return reports.customer_statement(access.session, customer, start, end, currency)
 
 
 # --- Tax rates and settings ----------------------------------------------------------

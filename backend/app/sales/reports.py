@@ -22,6 +22,7 @@ from app.sales.schemas import (
     CustomerStatementLineOut,
     CustomerStatementOut,
 )
+from app.tenancy.companies import active_company
 
 BUCKETS = ("current", "days_1_30", "days_31_60", "days_61_90", "over_90")
 ZERO = Decimal(0)
@@ -138,13 +139,44 @@ def aged_receivables(session: Session, as_of: date) -> AgedReceivablesOut:
 
 
 def customer_statement(
-    session: Session, customer: Customer, date_from: date, date_to: date
+    session: Session,
+    customer: Customer,
+    date_from: date,
+    date_to: date,
+    currency: str | None = None,
 ) -> CustomerStatementOut:
     """A customer's account between two dates: invoices, credit notes and payments.
 
     The opening balance is what the customer owed the day before `date_from`. Voided
     documents are left out.
+
+    A statement is in one currency: the one asked for, or the company's own, or failing
+    that the first the customer has documents in. Amounts in different currencies are
+    never added together.
     """
+    base = active_company(session).base_currency
+    used = {
+        code or base
+        for code in session.scalars(
+            select(Invoice.currency)
+            .where(Invoice.customer_id == customer.id, Invoice.status == InvoiceStatus.POSTED)
+            .distinct()
+        )
+    } | {
+        code or base
+        for code in session.scalars(
+            select(CustomerPayment.currency)
+            .where(
+                CustomerPayment.customer_id == customer.id,
+                CustomerPayment.status == PaymentStatus.POSTED,
+            )
+            .distinct()
+        )
+    }
+    currencies = sorted(used, key=lambda code: (code != base, code))
+    chosen = currency or (base if base in used or not used else currencies[0])
+    # In the tables the company's own currency is stored as no currency at all.
+    stored = None if chosen == base else chosen
     movements: list[tuple[date, int, str, int, int, str | None, Decimal]] = []
     invoices = session.execute(
         select(
@@ -158,6 +190,7 @@ def customer_statement(
             Invoice.customer_id == customer.id,
             Invoice.status == InvoiceStatus.POSTED,
             Invoice.invoice_date <= date_to,
+            Invoice.currency.is_(None) if stored is None else Invoice.currency == stored,
         )
     )
     for on, kind, invoice_id, number, reference, total in invoices:
@@ -184,6 +217,9 @@ def customer_statement(
             CustomerPayment.customer_id == customer.id,
             CustomerPayment.status == PaymentStatus.POSTED,
             CustomerPayment.payment_date <= date_to,
+            CustomerPayment.currency.is_(None)
+            if stored is None
+            else CustomerPayment.currency == stored,
         )
     )
     movements += [
@@ -213,6 +249,8 @@ def customer_statement(
     return CustomerStatementOut(
         customer_id=customer.id,
         customer_name=customer.name,
+        currency=chosen,
+        currencies=currencies or [base],
         date_from=date_from,
         date_to=date_to,
         opening_balance=opening,

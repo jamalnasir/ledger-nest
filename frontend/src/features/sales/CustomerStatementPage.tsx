@@ -1,4 +1,14 @@
-import { Anchor, Group, Loader, Stack, Table, Text, TextInput, Title } from '@mantine/core'
+import {
+  Anchor,
+  Group,
+  Loader,
+  NativeSelect,
+  Stack,
+  Table,
+  Text,
+  TextInput,
+  Title,
+} from '@mantine/core'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, useParams } from 'react-router'
@@ -35,17 +45,20 @@ export function CustomerStatementPage() {
   const [from, setFrom] = useState(() => `${todayIso().slice(0, 4)}-01-01`)
   const [to, setTo] = useState(todayIso)
   const valid = from !== '' && to !== '' && from <= to
+  // Empty: the company's own currency, or the customer's only one.
+  const [currency, setCurrency] = useState('')
 
   const statement = useQuery({
-    queryKey: key('statement', customerId, from, to),
+    queryKey: key('statement', customerId, from, to, currency),
     queryFn: () =>
       apiFetch<CustomerStatement>(
-        `/sales/customers/${customerId}/statement?date_from=${from}&date_to=${to}`,
+        `/sales/customers/${customerId}/statement?date_from=${from}&date_to=${to}${currency ? `&currency=${currency}` : ''}`,
       ),
     enabled: valid,
   })
-  const money = (value: string) => formatMoney(value, organisation.base_currency)
   const data = statement.data
+  const money = (value: string) =>
+    formatMoney(value, data?.currency ?? organisation.base_currency)
 
   const download = () => {
     if (!data) return
@@ -77,6 +90,14 @@ export function CustomerStatementPage() {
           </Text>
         </div>
         <Group align="flex-end" className="no-print">
+          {data && data.currencies.length > 1 && (
+            <NativeSelect
+              label="Currency"
+              data={data.currencies}
+              value={data.currency}
+              onChange={(event) => setCurrency(event.currentTarget.value)}
+            />
+          )}
           <TextInput
             label="From"
             type="date"

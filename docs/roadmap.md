@@ -33,9 +33,8 @@ Done:
 
 Not built yet:
 
-- Bank accounts held in a foreign currency, a table of daily exchange rates, quotations
-  and purchase orders in a foreign currency, and statements for a customer invoiced in
-  several currencies
+- Bank accounts held in a foreign currency, a table of daily exchange rates, and quotations
+  and purchase orders in a foreign currency
 - Refunds of customer and vendor credit
 - Vendor statements, and sending purchase orders by email
 - Goods received against a purchase order, and part-billing an order
@@ -50,15 +49,15 @@ Not built yet:
 - Withholding tax, and tax worked out on cash received rather than on invoices
 - Working pay out (tax, leave, payslips): that belongs to the HR system, which sends its
   runs to `POST /api/v1/payroll/runs`
-- In consolidation: taking out balances between the companies, and converting at
-  different rates for the balance sheet and the profit and loss
+- In consolidation: converting at different rates for the balance sheet and the profit
+  and loss
 - Revenue recognised by milestones or usage rather than evenly by month
 - A forecast that includes sales not yet invoiced, payroll and tax payments
 - An assistant that can look up single documents or make entries
 - Budgets by branch or department, loans with irregular repayments, and project tags on
   single lines rather than whole documents
 - Taking payment for plans, and a way for an organisation to change its own plan
-- Approval in several steps, and emails to approvers; refunds and part payments through
+- Approval in several steps; refunds and part payments through
   the payment provider; vendors uploading invoices in their portal; automation rules
   beyond reminders and recurring invoices
 - Arabic for every screen and for PDFs

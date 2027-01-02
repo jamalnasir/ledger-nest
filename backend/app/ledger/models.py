@@ -81,6 +81,9 @@ class Account(IdMixin, CompanyScoped, TimestampMixin, Base):
     is_active: Mapped[bool] = mapped_column(default=True)
     # Empty: operating for assets and liabilities, financing for equity.
     cash_flow: Mapped[CashFlowSection | None] = mapped_column(str_enum(CashFlowSection))
+    # Holds what is owed between companies of the same organisation, or sales and
+    # purchases between them. Left out when the companies are added together.
+    is_intercompany: Mapped[bool] = mapped_column(default=False)
 
 
 class Branch(IdMixin, CompanyScoped, TimestampMixin, Base):

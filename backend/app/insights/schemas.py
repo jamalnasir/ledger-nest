@@ -28,6 +28,8 @@ class ConsolidationRowOut(BaseModel):
     # One amount for each company, in the order of `companies`, then all together.
     amounts: list[MoneyOut]
     total: MoneyOut
+    # An account between companies of the group: shown, but left out of every total.
+    eliminated: bool = False
 
 
 class ConsolidationOut(BaseModel):
@@ -40,6 +42,9 @@ class ConsolidationOut(BaseModel):
     rows: list[ConsolidationRowOut]
     totals: dict[str, MoneyOut]
     profit: MoneyOut
+    # What the accounts between companies fail to cancel by. Zero when each company's
+    # record of what it owes and sold agrees with the other's.
+    elimination_difference: MoneyOut = Decimal(0)
 
 
 # --- Revenue recognition -------------------------------------------------------------

@@ -60,8 +60,9 @@ export function ConsolidationPage() {
     <>
       <Text c="dimmed" maw={680}>
         Every company of the organisation added together in {base}, account by account.
-        Accounts are matched by their code. Balances between the companies are not taken
-        out, and another currency is converted at one rate.
+        Accounts are matched by their code. Accounts marked as between companies of the
+        group are shown in grey and left out of the totals. Another currency is converted
+        at one rate.
       </Text>
       <Group align="flex-end">
         <TextInput
@@ -84,6 +85,13 @@ export function ConsolidationPage() {
       {!ready && <Text c="dimmed">Enter a rate for each other currency to see the report.</Text>}
       <FormError error={report.error} />
       {report.isLoading && <Loader aria-label="Loading report" />}
+      {data && Number(data.elimination_difference) !== 0 && (
+        <Alert color="yellow" variant="light" title="The companies do not agree">
+          The accounts between companies differ by {money(data.elimination_difference)}: one
+          company records more owed or sold than the other records owing or buying. Until
+          they agree, the totals below do not balance.
+        </Alert>
+      )}
       {data && (
         <Table.ScrollContainer minWidth={720}>
           <Table verticalSpacing="xs" aria-label="Consolidated balances">
@@ -107,9 +115,10 @@ export function ConsolidationPage() {
                 ...data.rows
                   .filter((row) => row.type === type)
                   .map((row) => (
-                    <Table.Tr key={`${type}-${row.code}`}>
+                    <Table.Tr key={`${type}-${row.code}`} c={row.eliminated ? 'dimmed' : undefined}>
                       <Table.Td>
                         {row.code} {row.name}
+                        {row.eliminated && ' (between companies, left out)'}
                       </Table.Td>
                       {row.amounts.map((amount, index) => (
                         <Table.Td key={data.companies[index].id} ta="right">

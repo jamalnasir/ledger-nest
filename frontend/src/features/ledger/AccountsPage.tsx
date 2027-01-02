@@ -37,6 +37,7 @@ const schema = z.object({
   type: z.enum(['asset', 'liability', 'equity', 'income', 'expense']),
   parent_id: z.string(),
   cash_flow: z.string(),
+  is_intercompany: z.boolean(),
   is_active: z.boolean(),
 })
 type FormValues = z.infer<typeof schema>
@@ -188,6 +189,7 @@ function AccountForm({ account, accounts, onDone }: AccountFormProps) {
       type: account?.type ?? 'asset',
       parent_id: account?.parent_id ? String(account.parent_id) : '',
       cash_flow: account?.cash_flow ?? '',
+      is_intercompany: account?.is_intercompany ?? false,
       is_active: account?.is_active ?? true,
     },
   })
@@ -201,6 +203,7 @@ function AccountForm({ account, accounts, onDone }: AccountFormProps) {
         name: values.name,
         parent_id: values.parent_id ? Number(values.parent_id) : null,
         cash_flow: values.cash_flow || null,
+        is_intercompany: values.is_intercompany,
       }
       return account
         ? apiFetch(`/ledger/accounts/${account.id}`, {
@@ -258,6 +261,11 @@ function AccountForm({ account, accounts, onDone }: AccountFormProps) {
             {...form.register('cash_flow')}
           />
         )}
+        <Checkbox
+          label="Between companies of the group"
+          description="For what is owed to or by another of your companies, or sold to it. Such accounts are left out when the companies are added together."
+          {...form.register('is_intercompany')}
+        />
         {account && (
           <Checkbox
             label="Active"

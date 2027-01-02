@@ -241,7 +241,6 @@ Not built yet, among others:
 
 - Bank feeds, and bank accounts held in a foreign currency
 - Tax returns in each country's own layout, and filing them
-- Taking out balances between companies in consolidation
 - Working pay out: that stays with the HR system
 - Arabic for every screen and for PDFs
 

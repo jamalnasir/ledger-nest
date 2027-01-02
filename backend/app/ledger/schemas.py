@@ -38,6 +38,8 @@ class AccountOut(BaseModel):
     is_active: bool
     # Where the account goes on the cash flow statement; None is the default for its type.
     cash_flow: CashFlowSection | None
+    # Left out of consolidation: a balance or trade with another company of the group.
+    is_intercompany: bool = False
 
 
 class AccountCreateIn(BaseModel):
@@ -46,6 +48,7 @@ class AccountCreateIn(BaseModel):
     type: AccountType
     parent_id: int | None = None
     cash_flow: CashFlowSection | None = None
+    is_intercompany: bool = False
 
 
 class AccountUpdateIn(BaseModel):
@@ -54,6 +57,7 @@ class AccountUpdateIn(BaseModel):
     parent_id: int | None = None
     is_active: bool = True
     cash_flow: CashFlowSection | None = None
+    is_intercompany: bool = False
 
 
 # --- Branches and departments --------------------------------------------------------

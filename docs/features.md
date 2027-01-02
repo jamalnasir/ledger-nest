@@ -66,7 +66,8 @@ Everything LedgerNest does today, area by area. The [README](../README.md) has t
   checked and posted as one entry. Pay itself is not worked out here
 - Approval workflows: for each kind of document, an amount from which a senior member
   must approve it before it is posted; nobody approves their own request, and a draft
-  changed afterwards needs approving again
+  changed afterwards needs approving again. Approvers are emailed when a request is
+  waiting, and the person who asked when it is decided
 - Automation: rules that run once a day, or when asked: reminders by email for overdue
   invoices, and invoices made again every week, month, quarter or year
 - Portals: a secret link gives a customer their invoices to download and pay, or a
@@ -75,7 +76,8 @@ Everything LedgerNest does today, area by area. The [README](../README.md) has t
   portal, and the payment is recorded when the provider's signed notification arrives.
   Stripe Checkout is built in; other providers are one class each
 - Consolidation: the companies of an organisation added together account by account, in
-  one currency
+  one currency. Accounts marked as between companies of the group are left out, and a
+  difference between the two sides is shown
 - Revenue recognition: income of an invoice held back as a liability and released in
   equal parts over the months it covers
 - Cash forecast: the bank balance week by week, from open invoices as each customer

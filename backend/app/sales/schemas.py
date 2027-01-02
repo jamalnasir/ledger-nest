@@ -352,6 +352,10 @@ class CustomerStatementLineOut(BaseModel):
 class CustomerStatementOut(BaseModel):
     customer_id: int
     customer_name: str
+    # The currency of every amount here, and the currencies this customer has documents
+    # in: a statement covers one currency at a time.
+    currency: str
+    currencies: list[str]
     date_from: date
     date_to: date
     opening_balance: MoneyOut

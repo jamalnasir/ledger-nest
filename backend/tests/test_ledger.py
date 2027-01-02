@@ -118,6 +118,7 @@ def test_account_create_update_delete(client: TestClient) -> None:
         "parent_id": None,
         "is_active": False,
         "cash_flow": None,
+        "is_intercompany": False,
     }
     assert client.delete(f"{ACCOUNTS}/{account_id}", headers=ada.headers).status_code == 204
     assert "1021" not in _codes(client, ada)

@@ -1,5 +1,6 @@
 """Asking for approval, deciding, and checking it before a document is posted."""
 
+import logging
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -10,13 +11,16 @@ from sqlalchemy.orm import Session
 from app.approvals.models import KINDS, ApprovalRequest, ApprovalRule, RequestStatus
 from app.approvals.schemas import ApprovalStatusOut, RequestOut, RuleIn, RuleOut
 from app.auth.models import User
+from app.core import mail
 from app.core.db import utcnow_seconds
 from app.ledger.common import Actor, audit
 from app.ledger.documents import tenant_money_places
 from app.ledger.exchange import to_base
 from app.tenancy.companies import active_company
-from app.tenancy.models import Role
+from app.tenancy.context import require_company_id, require_tenant_id
+from app.tenancy.models import Membership, MembershipCompany, Role
 
+logger = logging.getLogger(__name__)
 ZERO = Decimal(0)
 
 
@@ -172,6 +176,77 @@ def save_rule(session: Session, actor: Actor, body: RuleIn) -> None:
     )
 
 
+# --- Telling people ------------------------------------------------------------------
+
+
+def _send(to: str, subject: str, paragraphs: list[str]) -> None:
+    """Sends a notice. A notice that cannot be sent never stops the approval itself."""
+    try:
+        mail.send(mail.Email(to=to, subject=subject, body="\n\n".join(paragraphs) + "\n"))
+    except Exception:
+        logger.exception("An approval notice could not be sent")
+
+
+def _approvers(session: Session, needed: Role, except_user_id: int | None) -> list[User]:
+    """The members who may decide: the role or a higher one, working in this company."""
+    tenant_id, company_id = require_tenant_id(session), require_company_id(session)
+    rows = session.execute(
+        select(Membership, User)
+        .join(User, User.id == Membership.user_id)
+        .where(Membership.tenant_id == tenant_id, Membership.custom_role_id.is_(None))
+    ).all()
+    found = []
+    for membership, user in rows:
+        if not membership.role.at_least(needed) or user.id == except_user_id or not user.is_active:
+            continue
+        limited_to = set(
+            session.scalars(
+                select(MembershipCompany.company_id).where(
+                    MembershipCompany.membership_id == membership.id
+                )
+            )
+        )
+        if not limited_to or company_id in limited_to:
+            found.append(user)
+    return found
+
+
+def _notify_approvers(session: Session, request: ApprovalRequest, rule: ApprovalRule) -> None:
+    company = active_company(session)
+    asked_by = _names(session, {request.requested_by_id}).get(request.requested_by_id or 0)
+    noun = KINDS[request.kind]
+    for user in _approvers(session, rule.approver_role, request.requested_by_id):
+        paragraphs = [
+            f"Hello {user.full_name},",
+            f"{asked_by or 'Someone'} asks you to approve a {noun} for {company.name}: "
+            f"{request.summary}, {company.base_currency} {request.amount:,.2f}.",
+        ]
+        if request.note:
+            paragraphs.append(f"Their note: {request.note}")
+        paragraphs.append(f"Approve or reject it here:\n{mail.link('/approvals')}")
+        _send(user.email, f"Approval needed: {noun} for {company.name}", paragraphs)
+
+
+def _notify_requester(session: Session, request: ApprovalRequest) -> None:
+    if request.requested_by_id is None:
+        return
+    asker = session.scalar(select(User).where(User.id == request.requested_by_id))
+    if asker is None or not asker.is_active:
+        return
+    decided_by = _names(session, {request.decided_by_id}).get(request.decided_by_id or 0)
+    noun = KINDS[request.kind]
+    outcome = "approved" if request.status is RequestStatus.APPROVED else "rejected"
+    paragraphs = [
+        f"Hello {asker.full_name},",
+        f"{decided_by or 'Someone'} {outcome} the {noun} you asked about: {request.summary}.",
+    ]
+    if request.decision_note:
+        paragraphs.append(f"Their note: {request.decision_note}")
+    if request.status is RequestStatus.APPROVED:
+        paragraphs.append("You can post it now.")
+    _send(asker.email, f"Your {noun} was {outcome}", paragraphs)
+
+
 # --- Requests ------------------------------------------------------------------------
 
 
@@ -287,6 +362,7 @@ def ask(
         request.id,
         {"kind": kind, "document_id": document_id, "amount": f"{found.amount:.4f}"},
     )
+    _notify_approvers(session, request, rule)
     return request
 
 
@@ -330,4 +406,5 @@ def decide(
         request.id,
         {"kind": request.kind, "document_id": request.document_id},
     )
+    _notify_requester(session, request)
     return request

@@ -9,9 +9,13 @@ export interface Consolidation {
     type: 'asset' | 'liability' | 'equity' | 'income' | 'expense'
     amounts: string[]
     total: string
+    /** Between companies of the group: shown, but left out of every total. */
+    eliminated: boolean
   }[]
   totals: Record<string, string>
   profit: string
+  /** What the accounts between companies fail to cancel by. */
+  elimination_difference: string
 }
 
 export interface Forecast {

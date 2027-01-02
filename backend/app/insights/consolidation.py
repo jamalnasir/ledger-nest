@@ -34,7 +34,8 @@ def consolidate(
     Accounts are matched by code and type, since each company has its own chart. A
     company that keeps its books in another currency is converted at the rate given:
     one rate for everything, which is the simple way and not the one every standard
-    asks for. Balances between the companies are not taken out.
+    asks for. Accounts marked as between companies of the group are shown but left out
+    of the totals: what one company is owed by another is not owed to the group.
     """
     if not companies:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Choose at least one company")
@@ -57,7 +58,9 @@ def consolidate(
         profit = ZERO
         for account in accounts:
             sign = -1 if account.type in CREDIT_TYPES else 1
-            if account.type in (AccountType.INCOME, AccountType.EXPENSE):
+            if account.type in (AccountType.INCOME, AccountType.EXPENSE) and not (
+                account.is_intercompany
+            ):
                 # Income is a credit and an expense a debit, so profit is minus their sum.
                 profit -= period.get(account.id, ZERO)
             amount = round_money(sign * balances.get(account.id, ZERO) * rate, places)
@@ -72,10 +75,13 @@ def consolidate(
                     type=account.type,
                     amounts=[ZERO] * len(companies),
                     total=ZERO,
+                    eliminated=account.is_intercompany,
                 ),
             )
             row.amounts[index] += amount
             row.total += amount
+            # An account is between companies if any company marks it so.
+            row.eliminated = row.eliminated or account.is_intercompany
         out_companies.append(
             ConsolidationCompanyOut(
                 id=company.id,
@@ -86,6 +92,15 @@ def consolidate(
             )
         )
     ordered = [rows[key] for key in sorted(rows)]
+    # Debit-side accounts between companies should equal the credit-side ones.
+    difference = sum(
+        (
+            -row.total if row.type in CREDIT_TYPES else row.total
+            for row in ordered
+            if row.eliminated
+        ),
+        ZERO,
+    )
     return ConsolidationOut(
         date_from=date_from,
         date_to=date_to,
@@ -93,8 +108,11 @@ def consolidate(
         companies=out_companies,
         rows=ordered,
         totals={
-            kind.value: sum((row.total for row in ordered if row.type is kind), ZERO)
+            kind.value: sum(
+                (row.total for row in ordered if row.type is kind and not row.eliminated), ZERO
+            )
             for kind in AccountType
         },
         profit=sum((company.profit for company in out_companies), ZERO),
+        elimination_difference=difference,
     )
