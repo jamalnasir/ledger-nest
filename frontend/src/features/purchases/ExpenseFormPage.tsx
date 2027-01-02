@@ -38,6 +38,7 @@ import { formatMoney } from '../../utils/money.ts'
 import type { AccountSuggestion } from '../../api/ai-types.ts'
 import { useAiStatus } from '../ai/ai-api.ts'
 import { useOrganisation } from '../auth/auth-context.ts'
+import { projectOptions, useProjects } from '../projects/projects-api.ts'
 import {
   postableAccounts,
   tagOptions,
@@ -68,6 +69,7 @@ const schema = z.object({
   notes: z.string().trim().max(1000),
   branch_id: z.string(),
   department_id: z.string(),
+  project_id: z.string(),
   prices_include_tax: z.boolean(),
   lines: z.array(lineSchema).min(1),
 })
@@ -112,6 +114,7 @@ function ExpenseForm({ accounts, vendors, taxRates }: FormProps) {
   const blankLine = { description: '', account_id: '', amount: '', tax_rate_id: '' }
   const branches = useBranches().data ?? []
   const departments = useDepartments().data ?? []
+  const projects = useProjects().data ?? []
 
   const prefill = (useLocation().state as { prefill?: Partial<FormValues> } | null)?.prefill
   const ai = useAiStatus().data
@@ -128,6 +131,7 @@ function ExpenseForm({ accounts, vendors, taxRates }: FormProps) {
       notes: '',
       branch_id: '',
       department_id: '',
+      project_id: '',
       prices_include_tax: true,
       lines: [blankLine],
       // What a document that was read proposed: a start to check and change.
@@ -169,6 +173,7 @@ function ExpenseForm({ accounts, vendors, taxRates }: FormProps) {
           notes: values.notes || null,
           branch_id: values.branch_id ? Number(values.branch_id) : null,
           department_id: values.department_id ? Number(values.department_id) : null,
+project_id: values.project_id ? Number(values.project_id) : null,
           prices_include_tax: values.prices_include_tax,
           lines: values.lines.map((line) => ({
             description: line.description,
@@ -267,6 +272,13 @@ function ExpenseForm({ accounts, vendors, taxRates }: FormProps) {
               label="Department"
               data={tagOptions(departments, departmentId, 'None')}
               {...form.register('department_id')}
+            />
+          )}
+          {projects.length > 0 && (
+            <NativeSelect
+              label="Project"
+              data={projectOptions(projects, '')}
+              {...form.register('project_id')}
             />
           )}
         </Group>

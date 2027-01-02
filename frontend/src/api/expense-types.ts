@@ -35,6 +35,8 @@ export interface Expense extends ExpenseSummary {
   notes: string | null
   branch_id: number | null
   department_id: number | null
+  /** The project the document belongs to, if any. */
+  project_id: number | null
   prices_include_tax: boolean
   reverse_tax_total: string
   journal_entry_id: number | null

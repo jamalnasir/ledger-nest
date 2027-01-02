@@ -64,6 +64,14 @@ and run with Docker Compose.
   its own rate; exchange gains and losses posted when a document is settled at another
   rate; revaluation of what is open at a period end, taken back the next day; aged
   balances, the tax report and stock values all in the company's currency
+- Budgets: a plan for each income and expense account over a financial year, compared
+  with the books up to any date
+- Loans: the repayment schedule of a loan in equal instalments, with each instalment
+  split into principal and interest as it is paid
+- Projects: jobs that gather invoices, bills, expenses and hours; income, costs and
+  profit of each; unbilled time turned into a draft invoice
+- Payroll: pay runs received from an HR or payroll system (or pasted in) as drafts, then
+  checked and posted as one entry. Pay itself is not worked out here
 - Sales and receivables:
   - customers with payment terms, and tax rates
   - quotations: drafted, sent, accepted or declined, as PDF, and turned into an invoice
@@ -181,6 +189,10 @@ stack sends email to Mailpit, at <http://localhost:8025>.
 | `backend/app/inventory` | Warehouses, stock movements and costing, adjustments, transfers |
 | `backend/app/assets` | Fixed asset register, depreciation runs, disposals |
 | `backend/app/currency` | Open foreign balances, last-used rates, revaluation |
+| `backend/app/budgets` | Budgets and budget against actual |
+| `backend/app/loans` | Loans, repayment schedules, instalments |
+| `backend/app/projects` | Projects, time entries, invoicing time |
+| `backend/app/payroll` | Payroll runs received from an HR system, and their posting |
 | `backend/app/tax` | Tax calculation, country presets, tax report, electronic invoices |
 | `backend/alembic` | Database migrations |
 | `frontend/src` | React app: `api`, `components`, `features`, `i18n`, `routes`, `utils` |
@@ -298,6 +310,7 @@ Done:
     out costing, adjustments and transfers
 13. Fixed assets and depreciation; documents in foreign currencies with exchange gains,
     losses and revaluation
+14. Budgets, loans, projects with time, and payroll runs from an HR system
 
 Not built yet:
 
@@ -316,7 +329,10 @@ Not built yet:
 - Tax returns in each country's own layout, and filing them; sending electronic invoices
   through a network such as Peppol; national rules on top of EN 16931
 - Withholding tax, and tax worked out on cash received rather than on invoices
-- Payroll, consolidation across companies
+- Working pay out (tax, leave, payslips): that belongs to the HR system, which sends its
+  runs to `POST /api/v1/payroll/runs`; consolidation across companies
+- Budgets by branch or department, loans with irregular repayments, and project tags on
+  single lines rather than whole documents
 - Taking payment for plans, and a way for an organisation to change its own plan
 - Arabic for every screen and for PDFs
 - Opening balances for each customer and vendor

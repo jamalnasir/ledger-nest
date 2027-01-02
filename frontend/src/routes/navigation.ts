@@ -27,6 +27,8 @@ export const navigation: NavigationItem[] = [
       { path: '/ledger/opening-balances', label: 'Opening balances' },
       { path: '/ledger/assets', label: 'Fixed assets' },
       { path: '/ledger/revaluation', label: 'Currency revaluation' },
+      { path: '/ledger/budgets', label: 'Budgets' },
+      { path: '/ledger/loans', label: 'Loans' },
     ],
   },
   {
@@ -61,6 +63,18 @@ export const navigation: NavigationItem[] = [
     path: '/items',
     label: 'Products and services',
     summary: 'What you sell and buy, with prices, accounts and tax.',
+  },
+  {
+    path: '/projects',
+    module: 'sales',
+    label: 'Projects',
+    summary: 'Jobs for customers: time, income, costs and profit.',
+  },
+  {
+    path: '/payroll',
+    module: 'ledger',
+    label: 'Payroll',
+    summary: 'Payroll runs from your HR system, checked and posted to the books.',
   },
   {
     path: '/inventory',

@@ -1,0 +1,80 @@
+import { expect, test } from '@playwright/test'
+
+import { register } from './helpers.ts'
+
+test('a budget, a loan, a project with time and a payroll run', async ({ page }) => {
+  await register(page, 'Playwright Planning')
+  const menu = page.getByRole('navigation')
+
+  // A budget: 12,000 of sales for the year is 1,000 a month.
+  await menu.getByRole('link', { name: 'General ledger' }).click()
+  await menu.getByRole('link', { name: 'Budgets' }).click()
+  await page.getByRole('button', { name: 'New budget' }).click()
+  await page.getByRole('dialog').getByLabel('Name').fill('Plan')
+  await page.getByRole('dialog').getByRole('button', { name: 'Create budget' }).click()
+  await page.getByLabel('Budget for 4000 Sales').fill('12000')
+  await page.getByRole('button', { name: 'Save budget' }).click()
+  await expect(page.getByRole('row', { name: /4000 Sales/ })).toContainText('1,000.00')
+
+  // A loan of 12,000 at 12% over a year; the first instalment is paid.
+  await menu.getByRole('link', { name: 'Loans' }).click()
+  await page.getByRole('button', { name: 'New loan' }).click()
+  const loan = page.getByRole('dialog')
+  await loan.getByLabel('Name').fill('Van loan')
+  await loan.getByLabel('Amount borrowed').fill('12000')
+  await loan.getByLabel('Interest, percent a year').fill('12')
+  await loan.getByRole('button', { name: 'Save loan' }).click()
+  await expect(page.getByRole('heading', { name: 'Van loan' })).toBeVisible()
+  await expect(page.getByRole('table', { name: 'Repayment schedule' })).toContainText('1,066.19')
+  await page.getByRole('button', { name: 'Pay instalment 1' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Record payment' }).click()
+  await expect(page.getByRole('button', { name: 'Pay instalment 2' })).toBeVisible()
+  await expect(page.getByRole('main')).toContainText('11,053.81 still owed')
+
+  // A project for a customer, with time that becomes a draft invoice.
+  await menu.getByRole('link', { name: 'Sales', exact: true }).click()
+  await menu.getByRole('link', { name: 'Customers' }).click()
+  await page.getByRole('button', { name: 'New customer' }).click()
+  await page.getByRole('dialog').getByLabel('Name').fill('Globex Ltd')
+  await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByRole('cell', { name: 'Globex Ltd', exact: true })).toBeVisible()
+  await menu.getByRole('link', { name: 'Projects' }).click()
+  await page.getByRole('button', { name: 'New project' }).click()
+  const project = page.getByRole('dialog')
+  await project.getByLabel('Code').fill('WEB')
+  await project.getByLabel('Name').fill('Website')
+  await project.getByLabel('Customer').selectOption({ label: 'Globex Ltd' })
+  await project.getByLabel('Rate for an hour').fill('100')
+  await project.getByRole('button', { name: 'Save' }).click()
+  await page.getByRole('link', { name: 'WEB Website' }).click()
+  await page.getByLabel('Who').fill('Sam')
+  await page.getByLabel('Hours').fill('3')
+  await page.getByLabel('What was done').fill('Design')
+  await page.getByRole('button', { name: 'Add time' }).click()
+  await expect(page.getByRole('table', { name: 'Time entries' })).toContainText('300.00')
+  await page.getByRole('button', { name: 'Invoice unbilled time' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Make the invoice' }).click()
+  await expect(page.getByRole('heading', { name: /Draft invoice/ })).toBeVisible()
+  await expect(page.getByRole('main')).toContainText('300.00')
+
+  // A payroll run pasted in, checked and posted.
+  await menu.getByRole('link', { name: 'Payroll' }).click()
+  await page.getByRole('button', { name: 'New payroll run' }).click()
+  const run = page.getByRole('dialog')
+  await run.getByLabel('Pay lines').fill('EMP-1, Sam Lee, 3000, 600, 300\nEMP-2, Kim Roe, 2000, 300, 200')
+  await expect(run.getByRole('status')).toHaveText('2 people read.')
+  await run.getByRole('button', { name: 'Save as a draft' }).click()
+  await expect(page.getByRole('heading', { name: 'Draft payroll run' })).toBeVisible()
+  await expect(page.getByRole('table', { name: 'Pay lines' })).toContainText('4,100.00')
+  await page.getByRole('button', { name: 'Post to the books' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Post payroll' }).click()
+  await expect(page.getByRole('heading', { name: /Payroll PR-\d+/ })).toBeVisible()
+
+  // A delete asks before it acts.
+  await menu.getByRole('link', { name: 'General ledger' }).click()
+  await menu.getByRole('link', { name: 'Budgets' }).click()
+  await page.getByRole('button', { name: 'Delete budget' }).click()
+  await expect(page.getByRole('button', { name: 'Yes, delete' })).toBeVisible()
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await expect(page.getByRole('button', { name: 'Delete budget' })).toBeVisible()
+})

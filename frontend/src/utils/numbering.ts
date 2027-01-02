@@ -15,6 +15,7 @@ const DEFAULTS: NumberFormats = {
   stock_transfer: { prefix: 'TRF', padding: 4 },
   depreciation: { prefix: 'DEP', padding: 4 },
   revaluation: { prefix: 'REV', padding: 4 },
+  payroll: { prefix: 'PR', padding: 4 },
 }
 
 let formats: NumberFormats = DEFAULTS

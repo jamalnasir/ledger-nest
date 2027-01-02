@@ -29,6 +29,7 @@ import type {
 } from '../../api/asset-types.ts'
 import type { LedgerAccount } from '../../api/ledger-types.ts'
 import { can } from '../../api/types.ts'
+import { DeleteButton } from '../../components/DeleteButton.tsx'
 import { FormError } from '../../components/FormError.tsx'
 import { VoidDialog } from '../../components/VoidDialog.tsx'
 import { formatDate, todayIso } from '../../utils/dates.ts'
@@ -573,9 +574,7 @@ function AssetForm({ asset, accounts, onDone }: AssetFormProps) {
         </SimpleGrid>
         <Group justify="space-between">
           {asset && !locked ? (
-            <Button variant="subtle" color="red" loading={remove.isPending} onClick={() => remove.mutate()}>
-              Delete
-            </Button>
+            <DeleteButton pending={remove.isPending} onConfirm={() => remove.mutate()} />
           ) : (
             <span />
           )}

@@ -24,6 +24,7 @@ import { apiFetch } from '../../api/client.ts'
 import type { LedgerAccount } from '../../api/ledger-types.ts'
 import type { TaxKind, TaxRate } from '../../api/sales-types.ts'
 import type { TaxPreset } from '../../api/tax-types.ts'
+import { DeleteButton } from '../../components/DeleteButton.tsx'
 import { FormError } from '../../components/FormError.tsx'
 import { isAmount } from '../../utils/decimal.ts'
 import { useAuth } from '../auth/auth-context.ts'
@@ -353,9 +354,7 @@ function TaxRateForm({ rate, rates, accounts, onDone }: TaxRateFormProps) {
         )}
         <Group justify="space-between">
           {rate && !fixed ? (
-            <Button variant="subtle" color="red" loading={remove.isPending} onClick={() => remove.mutate()}>
-              Delete
-            </Button>
+            <DeleteButton pending={remove.isPending} onConfirm={() => remove.mutate()} />
           ) : (
             <span />
           )}

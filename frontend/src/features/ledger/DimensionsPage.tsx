@@ -20,6 +20,7 @@ import { z } from 'zod'
 import { apiFetch } from '../../api/client.ts'
 import type { Tag } from '../../api/ledger-types.ts'
 import { can } from '../../api/types.ts'
+import { DeleteButton } from '../../components/DeleteButton.tsx'
 import { FormError } from '../../components/FormError.tsx'
 import { useOrganisation } from '../auth/auth-context.ts'
 import { useBranches, useDepartments, useLedgerKey } from './ledger-api.ts'
@@ -163,9 +164,7 @@ function TagForm({ kind, row, onDone }: { kind: Kind; row: Tag | null; onDone: (
         )}
         <Group justify="space-between">
           {row ? (
-            <Button variant="subtle" color="red" loading={remove.isPending} onClick={() => remove.mutate()}>
-              Delete
-            </Button>
+            <DeleteButton pending={remove.isPending} onConfirm={() => remove.mutate()} />
           ) : (
             <span />
           )}

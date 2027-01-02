@@ -15,6 +15,7 @@ from app.ledger.dimensions import check_tags
 from app.ledger.documents import tenant_money_places
 from app.ledger.models import Account, AccountType, JournalEntry, JournalLine
 from app.platform.limits import check_can_post_document
+from app.projects.checks import check_project
 from app.purchases.expense_schemas import (
     ExpenseIn,
     ExpenseLineOut,
@@ -110,6 +111,7 @@ def record_expense(
         if vendor is None:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Vendor not found")
     check_tags(session, {body.branch_id}, {body.department_id})
+    check_project(session, body.project_id)
     rate_ids = {line.tax_rate_id for line in body.lines if line.tax_rate_id is not None}
     rates = {
         r.id: r for r in session.scalars(select(TaxRate).where(TaxRate.id.in_(rate_ids))).unique()
@@ -154,6 +156,7 @@ def record_expense(
         notes=body.notes or None,
         branch_id=body.branch_id,
         department_id=body.department_id,
+        project_id=body.project_id,
         prices_include_tax=body.prices_include_tax,
         subtotal=subtotal,
         tax_total=tax_total,
@@ -280,6 +283,7 @@ def to_expense_out(session: Session, expense: Expense) -> ExpenseOut:
         notes=expense.notes,
         branch_id=expense.branch_id,
         department_id=expense.department_id,
+        project_id=expense.project_id,
         prices_include_tax=expense.prices_include_tax,
         reverse_tax_total=expense.reverse_tax_total,
         journal_entry_id=expense.journal_entry_id,

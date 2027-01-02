@@ -215,3 +215,38 @@ label:hover + .mantine-InputWrapper-description {
     display: none;
   }
 }
+
+/* Dialogs. The heading sits on its own band with a line under it, so a long form
+   scrolls beneath it; the last row of a dialog, its buttons, is set off above. */
+.dialog-header {
+  padding-block: var(--mantine-spacing-md);
+  border-bottom: 1px solid var(--mantine-color-default-border);
+  margin-bottom: var(--mantine-spacing-md);
+}
+
+.dialog-title {
+  font-size: var(--mantine-font-size-lg);
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.dialog-body > form > .mantine-Stack-root > .mantine-Group-root:last-child,
+.dialog-body > .mantine-Stack-root > .mantine-Group-root:last-child {
+  margin-top: var(--mantine-spacing-xs);
+  padding-top: var(--mantine-spacing-md);
+  border-top: 1px solid var(--mantine-color-default-border);
+}
+
+@media (max-width: 36em) {
+  /* On a phone a dialog fills the width and its buttons are easy to reach. */
+  .dialog-body .mantine-Group-root:last-child .mantine-Button-root {
+    flex: 1 1 auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mantine-Modal-content,
+  .mantine-Modal-overlay {
+    transition: none !important;
+  }
+}

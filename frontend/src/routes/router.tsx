@@ -22,6 +22,11 @@ import { LedgerLayout } from '../features/ledger/LedgerLayout.tsx'
 import { OpeningBalancesPage } from '../features/ledger/OpeningBalancesPage.tsx'
 import { PeriodsPage } from '../features/ledger/PeriodsPage.tsx'
 import { RevaluationPage } from '../features/ledger/RevaluationPage.tsx'
+import { BudgetsPage } from '../features/ledger/BudgetsPage.tsx'
+import { LoansPage } from '../features/ledger/LoansPage.tsx'
+import { PayrollPage } from '../features/payroll/PayrollPage.tsx'
+import { ProjectPage } from '../features/projects/ProjectPage.tsx'
+import { ProjectsPage } from '../features/projects/ProjectsPage.tsx'
 import { BillFormPage } from '../features/purchases/BillFormPage.tsx'
 import { BillListPage } from '../features/purchases/BillListPage.tsx'
 import { BillPage } from '../features/purchases/BillPage.tsx'
@@ -89,6 +94,8 @@ const BUILT = [
   '/sales',
   '/purchases',
   '/inventory',
+  '/projects',
+  '/payroll',
   '/banking',
   '/reports',
   '/items',
@@ -145,6 +152,8 @@ export const router = createBrowserRouter([
               { path: 'opening-balances', element: <OpeningBalancesPage /> },
               { path: 'assets', element: <AssetsPage /> },
               { path: 'revaluation', element: <RevaluationPage /> },
+              { path: 'budgets', element: <BudgetsPage /> },
+              { path: 'loans', element: <LoansPage /> },
             ],
           },
           {
@@ -313,6 +322,30 @@ export const router = createBrowserRouter([
               element: <ComingSoon title={item.label} summary={item.summary} />,
             })),
           { path: 'items', element: <ItemsPage /> },
+          {
+            path: 'projects',
+            element: (
+              <RequireLevel module="sales" level="view">
+                <ProjectsPage />
+              </RequireLevel>
+            ),
+          },
+          {
+            path: 'projects/:projectId',
+            element: (
+              <RequireLevel module="sales" level="view">
+                <ProjectPage />
+              </RequireLevel>
+            ),
+          },
+          {
+            path: 'payroll',
+            element: (
+              <RequireLevel module="ledger" level="view">
+                <PayrollPage />
+              </RequireLevel>
+            ),
+          },
           {
             path: 'inventory',
             element: (

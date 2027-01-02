@@ -1,4 +1,5 @@
-import { Button, Group, Modal, Stack, Text, TextInput } from '@mantine/core'
+import { Alert, Button, Group, Modal, Stack, TextInput } from '@mantine/core'
+import { IconAlertTriangle } from '@tabler/icons-react'
 import { useState } from 'react'
 
 import { FormError } from './FormError.tsx'
@@ -13,6 +14,8 @@ interface Props {
   pending: boolean
   error: unknown
   onConfirm: (entryDate: string) => void
+  /** What the red button says. Left out: Void. */
+  confirmLabel?: string
 }
 
 /** Asks for the date of the reversing journal entry, then voids a document. */
@@ -22,7 +25,9 @@ export function VoidDialog(props: Props) {
   return (
     <Modal opened={props.opened} onClose={props.onClose} title={props.title}>
       <Stack>
-        <Text>{props.children}</Text>
+        <Alert color="red" variant="light" icon={<IconAlertTriangle size={18} aria-hidden />}>
+          {props.children}
+        </Alert>
         <TextInput
           label="Date of the reversal"
           description="It must fall in an open period."
@@ -32,7 +37,7 @@ export function VoidDialog(props: Props) {
         />
         <FormError error={props.error} />
         <Group justify="flex-end">
-          <Button variant="default" onClick={props.onClose}>
+          <Button variant="default" onClick={props.onClose} data-autofocus>
             Cancel
           </Button>
           <Button
@@ -41,7 +46,7 @@ export function VoidDialog(props: Props) {
             disabled={!entryDate}
             onClick={() => props.onConfirm(entryDate)}
           >
-            Void
+            {props.confirmLabel ?? 'Void'}
           </Button>
         </Group>
       </Stack>

@@ -4,13 +4,17 @@ from app.ai.router import router as ai_router
 from app.assets.router import router as assets_router
 from app.auth.router import router as auth_router
 from app.banking.router import router as banking_router
+from app.budgets.router import router as budgets_router
 from app.core import health, observability
 from app.core.config import get_settings
 from app.currency.router import router as currency_router
 from app.inventory.router import router as inventory_router
 from app.items.router import router as items_router
 from app.ledger.router import router as ledger_router
+from app.loans.router import router as loans_router
+from app.payroll.router import router as payroll_router
 from app.platform.router import router as platform_router
+from app.projects.router import router as projects_router
 from app.purchases.expense_router import router as expenses_router
 from app.purchases.order_router import router as purchase_orders_router
 from app.purchases.router import router as purchases_router
@@ -55,6 +59,10 @@ def create_app() -> FastAPI:
     api.include_router(inventory_router)
     api.include_router(assets_router)
     api.include_router(currency_router)
+    api.include_router(budgets_router)
+    api.include_router(loans_router)
+    api.include_router(projects_router)
+    api.include_router(payroll_router)
     api.include_router(quotations_router)
     api.include_router(expenses_router)
     application.include_router(api)

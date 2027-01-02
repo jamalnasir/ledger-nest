@@ -21,6 +21,7 @@ from app.ledger.dimensions import check_tags
 from app.ledger.documents import money_places, tenant_money_places
 from app.ledger.models import Account, AccountType, JournalEntry, JournalLine
 from app.platform.limits import check_can_post_document
+from app.projects.checks import check_project
 from app.sales.customers import get_customer
 from app.sales.models import (
     CreditAllocation,
@@ -307,6 +308,8 @@ def _apply(session: Session, actor: Actor, invoice: Invoice, body: InvoiceIn, *,
     check_tags(session, {body.branch_id}, {body.department_id})
     invoice.branch_id = body.branch_id
     invoice.department_id = body.department_id
+    check_project(session, body.project_id)
+    invoice.project_id = body.project_id
     invoice.prices_include_tax = body.prices_include_tax
     if new:
         session.add(invoice)
@@ -641,6 +644,7 @@ def _summary_fields(invoice: Invoice, customer_name: str, paid: Decimal, credite
         "reference": invoice.reference,
         "branch_id": invoice.branch_id,
         "department_id": invoice.department_id,
+        "project_id": invoice.project_id,
         "prices_include_tax": invoice.prices_include_tax,
         "subtotal": invoice.subtotal,
         "tax_total": invoice.tax_total,

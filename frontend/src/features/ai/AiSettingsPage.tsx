@@ -20,6 +20,7 @@ import { useState } from 'react'
 
 import type { AiConnection, AiRun, AiStatus } from '../../api/ai-types.ts'
 import { apiFetch } from '../../api/client.ts'
+import { DeleteButton } from '../../components/DeleteButton.tsx'
 import { FormError } from '../../components/FormError.tsx'
 import { useAuth } from '../auth/auth-context.ts'
 import { useLedgerKey } from '../ledger/ledger-api.ts'
@@ -217,9 +218,7 @@ function ConnectionCard({
             Test the connection
           </Button>
           {own && (
-            <Button variant="subtle" color="red" loading={remove.isPending} onClick={() => remove.mutate()}>
-              Disconnect
-            </Button>
+            <DeleteButton label="Disconnect" pending={remove.isPending} onConfirm={() => remove.mutate()} />
           )}
         </Group>
         {test.data && (

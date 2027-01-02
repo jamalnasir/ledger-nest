@@ -74,6 +74,8 @@ export interface InvoiceSummary {
   reference: string | null
   branch_id: number | null
   department_id: number | null
+  /** The project the document belongs to, if any. */
+  project_id: number | null
   /** The unit prices on the lines already contain the tax. */
   prices_include_tax: boolean
   subtotal: string

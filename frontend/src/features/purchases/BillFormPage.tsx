@@ -30,6 +30,7 @@ import { todayIso } from '../../utils/dates.ts'
 import { currencyPlaces, fromUnits, isAmount, includedTax, multiplyUnits, toUnits } from '../../utils/decimal.ts'
 import { formatMoney } from '../../utils/money.ts'
 import { useOrganisation } from '../auth/auth-context.ts'
+import { projectOptions, useProjects } from '../projects/projects-api.ts'
 import { currencyOptions, isRate, useLastRate } from '../ledger/currency.ts'
 import {
   useInventorySettings,
@@ -77,6 +78,7 @@ const schema = z
     notes: z.string().trim().max(1000),
     branch_id: z.string(),
     department_id: z.string(),
+    project_id: z.string(),
     prices_include_tax: z.boolean(),
     // Empty: the company's own currency.
     currency: z.string(),
@@ -202,6 +204,7 @@ function BillForm({ kind, accounts, vendors, taxRates, bill }: FormProps) {
           exchange_rate: bill.exchange_rate ?? '',
           branch_id: bill.branch_id === null ? '' : String(bill.branch_id),
           department_id: bill.department_id === null ? '' : String(bill.department_id),
+          project_id: bill.project_id === null ? '' : String(bill.project_id),
           lines: bill.lines.map((line) => ({
             description: line.description,
             quantity: shown(line.quantity).replace(/\.00$/, ''),
@@ -220,6 +223,7 @@ function BillForm({ kind, accounts, vendors, taxRates, bill }: FormProps) {
           notes: '',
           branch_id: '',
           department_id: '',
+          project_id: '',
           prices_include_tax: false,
           currency: '',
           exchange_rate: '',
@@ -246,6 +250,7 @@ function BillForm({ kind, accounts, vendors, taxRates, bill }: FormProps) {
   // Shown only for a company that has branches or departments.
   const branches = useBranches().data ?? []
   const departments = useDepartments().data ?? []
+  const projects = useProjects().data ?? []
   const [branchId, departmentId] = useWatch({ control: form.control, name: ['branch_id', 'department_id'] })
 
   // A preview: the server works the amounts out again when the bill is saved.
@@ -280,6 +285,7 @@ function BillForm({ kind, accounts, vendors, taxRates, bill }: FormProps) {
         exchange_rate: values.currency ? values.exchange_rate : null,
         branch_id: values.branch_id ? Number(values.branch_id) : null,
         department_id: values.department_id ? Number(values.department_id) : null,
+project_id: values.project_id ? Number(values.project_id) : null,
         lines: values.lines.map((line) => ({
           description: line.description,
           quantity: line.quantity,
@@ -397,6 +403,13 @@ function BillForm({ kind, accounts, vendors, taxRates, bill }: FormProps) {
               label="Department"
               data={tagOptions(departments, departmentId, 'None')}
               {...form.register('department_id')}
+            />
+          )}
+          {projects.length > 0 && (
+            <NativeSelect
+              label="Project"
+              data={projectOptions(projects, String(bill?.project_id ?? ''))}
+              {...form.register('project_id')}
             />
           )}
         </Group>

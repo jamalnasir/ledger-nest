@@ -19,6 +19,7 @@ from app.ledger.dimensions import check_tags
 from app.ledger.documents import money_places, tenant_money_places
 from app.ledger.models import Account, AccountType, JournalEntry, JournalLine
 from app.platform.limits import check_can_post_document
+from app.projects.checks import check_project
 from app.purchases.models import (
     Bill,
     BillAllocation,
@@ -302,6 +303,8 @@ def _apply(session: Session, actor: Actor, bill: Bill, body: BillIn, *, new: boo
     check_tags(session, {body.branch_id}, {body.department_id})
     bill.branch_id = body.branch_id
     bill.department_id = body.department_id
+    check_project(session, body.project_id)
+    bill.project_id = body.project_id
     bill.prices_include_tax = body.prices_include_tax
     if new:
         session.add(bill)
@@ -662,6 +665,7 @@ def _summary_fields(bill: Bill, vendor_name: str, paid: Decimal, credited: Decim
         "reference": bill.reference,
         "branch_id": bill.branch_id,
         "department_id": bill.department_id,
+        "project_id": bill.project_id,
         "prices_include_tax": bill.prices_include_tax,
         "reverse_tax_total": bill.reverse_tax_total,
         "subtotal": bill.subtotal,

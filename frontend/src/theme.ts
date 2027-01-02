@@ -51,7 +51,20 @@ export const theme = createTheme({
     Card: { defaultProps: { radius: 'md', padding: 'lg' } },
     Paper: { defaultProps: { radius: 'md' } },
     Badge: { defaultProps: { radius: 'sm', fw: 600 } },
-    Modal: { defaultProps: { centered: true, radius: 'lg' }, styles: { title: { fontWeight: 600 } } },
+    // Dialogs: centred, with the page dimmed and softened behind, a clear heading set
+    // off from the content, and a quick pop so it is plain where they came from.
+    Modal: {
+      defaultProps: {
+        centered: true,
+        radius: 'lg',
+        padding: 'lg',
+        shadow: 'xl',
+        overlayProps: { backgroundOpacity: 0.45, blur: 3 },
+        transitionProps: { transition: 'pop', duration: 160 },
+        closeButtonProps: { 'aria-label': 'Close' },
+      },
+      classNames: { header: 'dialog-header', title: 'dialog-title', body: 'dialog-body' },
+    },
     Tabs: { defaultProps: { color: 'orange' } },
     Table: { defaultProps: { horizontalSpacing: 'md' } },
     Anchor: { defaultProps: { underline: 'hover' } },

@@ -108,6 +108,9 @@ class Bill(IdMixin, CompanyScoped, Base):
             ["departments.tenant_id", "departments.id"],
             ondelete="RESTRICT",
         ),
+        ForeignKeyConstraint(
+            ["tenant_id", "project_id"], ["projects.tenant_id", "projects.id"], ondelete="RESTRICT"
+        ),
         Index("ix_bills_tenant_id_vendor_id", "tenant_id", "vendor_id"),
         Index("ix_bills_tenant_id_bill_date", "tenant_id", "bill_date", "id"),
     )
@@ -125,6 +128,8 @@ class Bill(IdMixin, CompanyScoped, Base):
     # Optional tags, copied to every line of the journal entry when it is posted.
     branch_id: Mapped[int | None] = mapped_column(BigId)
     department_id: Mapped[int | None] = mapped_column(BigId)
+    # The project the document belongs to, for the project's income and costs.
+    project_id: Mapped[int | None] = mapped_column(BigId)
     # The unit prices on the lines already contain the tax.
     prices_include_tax: Mapped[bool] = mapped_column(default=False)
     # Tax the company owes itself on reverse-charge lines. It is not part of `total`,
@@ -438,6 +443,9 @@ class Expense(IdMixin, CompanyScoped, Base):
             ["departments.tenant_id", "departments.id"],
             ondelete="RESTRICT",
         ),
+        ForeignKeyConstraint(
+            ["tenant_id", "project_id"], ["projects.tenant_id", "projects.id"], ondelete="RESTRICT"
+        ),
         Index("ix_expenses_tenant_id_expense_date", "tenant_id", "expense_date"),
     )
 
@@ -455,6 +463,8 @@ class Expense(IdMixin, CompanyScoped, Base):
     notes: Mapped[str | None] = mapped_column(String(1000))
     branch_id: Mapped[int | None] = mapped_column(BigId)
     department_id: Mapped[int | None] = mapped_column(BigId)
+    # The project the document belongs to, for the project's income and costs.
+    project_id: Mapped[int | None] = mapped_column(BigId)
     # Receipts usually show what was paid, tax and all.
     prices_include_tax: Mapped[bool] = mapped_column(default=True)
     subtotal: Mapped[Money] = mapped_column(default=Decimal(0))

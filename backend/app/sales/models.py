@@ -188,6 +188,9 @@ class Invoice(IdMixin, CompanyScoped, Base):
             ["departments.tenant_id", "departments.id"],
             ondelete="RESTRICT",
         ),
+        ForeignKeyConstraint(
+            ["tenant_id", "project_id"], ["projects.tenant_id", "projects.id"], ondelete="RESTRICT"
+        ),
         Index("ix_invoices_tenant_id_customer_id", "tenant_id", "customer_id"),
         Index("ix_invoices_tenant_id_invoice_date", "tenant_id", "invoice_date", "id"),
     )
@@ -205,6 +208,8 @@ class Invoice(IdMixin, CompanyScoped, Base):
     # Optional tags, copied to every line of the journal entry when it is posted.
     branch_id: Mapped[int | None] = mapped_column(BigId)
     department_id: Mapped[int | None] = mapped_column(BigId)
+    # The project the document belongs to, for the project's income and costs.
+    project_id: Mapped[int | None] = mapped_column(BigId)
     # The unit prices on the lines already contain the tax. `amount` on a line is always
     # without tax, whichever way the prices were typed.
     prices_include_tax: Mapped[bool] = mapped_column(default=False)

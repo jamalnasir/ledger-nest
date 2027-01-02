@@ -123,6 +123,8 @@ class InvoiceIn(BaseModel):
     # Optional tags for reports; they go on every line of the journal entry.
     branch_id: int | None = None
     department_id: int | None = None
+    # The project this belongs to, if any.
+    project_id: int | None = None
     # The unit prices already contain the tax.
     prices_include_tax: bool = False
     # For a document in another currency than the company's: the currency of every amount
@@ -191,6 +193,7 @@ class InvoiceSummaryOut(BaseModel):
     reference: str | None
     branch_id: int | None
     department_id: int | None
+    project_id: int | None = None
     prices_include_tax: bool
     subtotal: MoneyOut
     tax_total: MoneyOut

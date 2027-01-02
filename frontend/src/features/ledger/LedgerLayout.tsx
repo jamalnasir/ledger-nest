@@ -9,6 +9,8 @@ const TABS = [
   { value: '/ledger/opening-balances', label: 'Opening balances' },
   { value: '/ledger/assets', label: 'Fixed assets' },
   { value: '/ledger/revaluation', label: 'Currency revaluation' },
+  { value: '/ledger/budgets', label: 'Budgets' },
+  { value: '/ledger/loans', label: 'Loans' },
 ]
 
 export function LedgerLayout() {

@@ -24,6 +24,7 @@ import type { Item } from '../../api/item-types.ts'
 import type { LedgerAccount } from '../../api/ledger-types.ts'
 import type { TaxRate } from '../../api/sales-types.ts'
 import { can } from '../../api/types.ts'
+import { DeleteButton } from '../../components/DeleteButton.tsx'
 import { FormError } from '../../components/FormError.tsx'
 import { fromUnits, isAmount, toUnits } from '../../utils/decimal.ts'
 import { formatMoney } from '../../utils/money.ts'
@@ -354,9 +355,7 @@ function ItemForm({ item, accounts, taxRates, currency, onDone }: ItemFormProps)
         )}
         <Group justify="space-between">
           {item ? (
-            <Button variant="subtle" color="red" loading={remove.isPending} onClick={() => remove.mutate()}>
-              Delete
-            </Button>
+            <DeleteButton pending={remove.isPending} onConfirm={() => remove.mutate()} />
           ) : (
             <span />
           )}

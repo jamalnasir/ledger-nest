@@ -23,6 +23,7 @@ import { apiFetch } from '../../api/client.ts'
 import type { InventorySettings, Warehouse } from '../../api/inventory-types.ts'
 import type { LedgerAccount } from '../../api/ledger-types.ts'
 import { can } from '../../api/types.ts'
+import { DeleteButton } from '../../components/DeleteButton.tsx'
 import { FormError } from '../../components/FormError.tsx'
 import { useOrganisation } from '../auth/auth-context.ts'
 import { postableAccounts, useAccounts } from '../ledger/ledger-api.ts'
@@ -196,9 +197,7 @@ function WarehouseForm({
         )}
         <Group justify="space-between">
           {warehouse ? (
-            <Button variant="subtle" color="red" loading={remove.isPending} onClick={() => remove.mutate()}>
-              Delete
-            </Button>
+            <DeleteButton pending={remove.isPending} onConfirm={() => remove.mutate()} />
           ) : (
             <span />
           )}

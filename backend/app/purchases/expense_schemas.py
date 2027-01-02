@@ -31,6 +31,8 @@ class ExpenseIn(BaseModel):
     notes: Notes | None = None
     branch_id: int | None = None
     department_id: int | None = None
+    # The project this belongs to, if any.
+    project_id: int | None = None
     # Receipts usually show what was paid, tax and all.
     prices_include_tax: bool = True
     lines: list[ExpenseLineIn] = Field(min_length=1, max_length=100)
@@ -74,6 +76,7 @@ class ExpenseOut(ExpenseSummaryOut):
     notes: str | None
     branch_id: int | None
     department_id: int | None
+    project_id: int | None = None
     prices_include_tax: bool
     reverse_tax_total: MoneyOut
     journal_entry_id: int | None
