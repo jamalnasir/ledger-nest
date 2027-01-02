@@ -242,7 +242,7 @@ Not built yet, among others:
 - Bank feeds, and bank accounts held in a foreign currency
 - Tax returns in each country's own layout, and filing them
 - Working pay out: that stays with the HR system
-- Arabic for every screen and for PDFs
+- Arabic in PDFs and emails
 
 The full list, including what is not built, is in [docs/roadmap.md](docs/roadmap.md).
 

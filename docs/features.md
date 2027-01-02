@@ -151,8 +151,9 @@ Everything LedgerNest does today, area by area. The [README](../README.md) has t
 - Email: invitations to join an organisation, password reset, email confirmation
 - A dashboard with cash, what is owed both ways, this year's result, and what needs attention
 - React app with screens for all of the above
-- English and Arabic, with right-to-left layout. The menu, sign-in and the dashboard are
-  translated so far; other screens are shown in English until they are.
+- English and Arabic, with right-to-left layout, on every screen. The Arabic has not been
+  reviewed by a native-speaking accountant yet. Names you enter, PDFs, emails and most
+  messages from the server stay as they are.
 - The API is versioned: every route is under `/api/v1`
 - Docker Compose stack: MySQL, Redis, migrations, API, Celery worker, nginx web
 - CI: lint, type checks, tests on MySQL, migration check, Docker builds, browser tests

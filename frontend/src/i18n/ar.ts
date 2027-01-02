@@ -1,6 +1,7 @@
 /**
- * Arabic. The key is the English text, so a phrase without a translation yet is shown
- * in English. Translated so far: the menu, the header, signing in and the dashboard.
+ * Arabic for the menu, the header, signing in and the dashboard, which ask for their text
+ * by name. The key is the English text. Every other screen is translated where it is
+ * shown, from ar-screens.json: see dom.ts. An entry here wins over one there.
  */
 export const ar: Record<string, string> = {
   // Menu
@@ -19,7 +20,7 @@ export const ar: Record<string, string> = {
   'Payments received': 'المدفوعات المستلمة',
   'Tax rates and settings': 'نسب الضريبة والإعدادات',
   Purchases: 'المشتريات',
-  Bills: 'فواتير الموردين',
+  Bills: 'فواتير المشتريات',
   'Purchase orders': 'أوامر الشراء',
   Vendors: 'الموردون',
   'Payments made': 'المدفوعات الصادرة',
@@ -124,11 +125,11 @@ export const ar: Record<string, string> = {
   'Nothing. Everything is up to date.': 'لا شيء. كل شيء محدَّث.',
   'Bank statement lines to match': 'حركات كشف الحساب بانتظار المطابقة',
   'Draft invoices and credit notes': 'مسودات الفواتير والإشعارات الدائنة',
-  'Draft bills and vendor credits': 'مسودات فواتير الموردين وإشعاراتهم',
+  'Draft bills and vendor credits': 'مسودات فواتير المشتريات وإشعارات المورد الدائنة',
   'Draft journal entries': 'مسودات قيود اليومية',
   'Quick actions': 'إجراءات سريعة',
   'New invoice': 'فاتورة جديدة',
-  'New bill': 'فاتورة مورد جديدة',
+  'New bill': 'فاتورة مشتريات جديدة',
   'New journal entry': 'قيد يومية جديد',
   'Match bank lines': 'مطابقة الحركات البنكية',
   'Payment received': 'دفعة مستلمة',

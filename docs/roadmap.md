@@ -60,5 +60,6 @@ Not built yet:
 - Approval in several steps; refunds and part payments through
   the payment provider; vendors uploading invoices in their portal; automation rules
   beyond reminders and recurring invoices
-- Arabic for every screen and for PDFs
+- Arabic in PDFs, emails and error messages from the server; a review of the Arabic on
+  screen by a native-speaking accountant
 - Opening balances for each customer and vendor

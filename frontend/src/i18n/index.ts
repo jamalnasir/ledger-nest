@@ -2,6 +2,7 @@ import i18n from 'i18next'
 import { initReactI18next } from 'react-i18next'
 
 import { ar } from './ar.ts'
+import { makeTranslator, translateDocument } from './dom.ts'
 
 export const LANGUAGES = [
   { code: 'en', name: 'English', direction: 'ltr' },
@@ -46,10 +47,27 @@ void i18n.use(initReactI18next).init({
 })
 applyToDocument(i18n.language)
 
+/**
+ * Most screens are plain English with no translation calls. For Arabic, the document
+ * itself is translated from a dictionary of every screen's text, which is loaded only
+ * when Arabic is chosen.
+ */
+async function translateScreens(code: string): Promise<void> {
+  if (code !== 'ar') {
+    translateDocument(null)
+    return
+  }
+  const screens = (await import('./ar-screens.json')).default as Record<string, string>
+  // The language may have changed again while the dictionary was loading.
+  if (i18n.language === 'ar') translateDocument(makeTranslator({ ...screens, ...ar }))
+}
+void translateScreens(i18n.language)
+
 export async function setLanguage(code: LanguageCode): Promise<void> {
   localStorage.setItem(STORAGE_KEY, code)
   applyToDocument(code)
   await i18n.changeLanguage(code)
+  await translateScreens(code)
 }
 
 export default i18n
