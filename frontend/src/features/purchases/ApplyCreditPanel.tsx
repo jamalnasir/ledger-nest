@@ -17,21 +17,24 @@ interface Props {
   available: string
   /** Where the allocations are sent: the vendor credit's or the payment's apply address. */
   applyPath: string
+  /** The currency of the credit; `null` is the company's own. Only bills in it are offered. */
+  currency?: string | null
 }
 
 /** Puts credit, from a vendor credit or a payment, against the vendor's open bills. */
-export function ApplyCreditPanel({ vendorId, available, applyPath }: Props) {
+export function ApplyCreditPanel({ vendorId, available, applyPath, currency = null }: Props) {
   const organisation = useOrganisation()
   const key = usePurchasesKey()
   const refresh = useRefreshPurchases()
   const [typed, setTyped] = useState<Record<number, string>>({})
-  const money = (value: string) => formatMoney(value, organisation.base_currency)
+  const money = (value: string) => formatMoney(value, currency ?? organisation.base_currency)
 
   const open = useQuery({
     queryKey: key('open-bills', String(vendorId)),
     queryFn: () => apiFetch<BillSummary[]>(`/purchases/vendors/${vendorId}/open-bills`),
   })
-  const bills = open.data ?? []
+  // Credit settles bills in its own currency only.
+  const bills = (open.data ?? []).filter((bill) => bill.currency === currency)
   const problemWith = (bill: BillSummary) => {
     const value = (typed[bill.id] ?? '').trim()
     if (value === '') return null

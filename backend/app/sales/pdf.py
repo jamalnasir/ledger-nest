@@ -30,7 +30,7 @@ def invoice_pdf(
     due_label: str | None = "Due",
 ) -> bytes:
     """One A4 page (more if there are many lines): who, what, and what is owed."""
-    currency = company.base_currency
+    currency = getattr(invoice, "currency", None) or company.base_currency
     places = money_places(currency)
 
     def money(amount: Decimal) -> str:

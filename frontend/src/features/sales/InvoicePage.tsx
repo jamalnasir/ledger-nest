@@ -90,7 +90,7 @@ export function InvoicePage() {
   if (invoice.isPending) return <Loader aria-label="Loading invoice" />
   if (invoice.error) return <FormError error={invoice.error} />
   const data = invoice.data
-  const money = (value: string) => formatMoney(value, organisation.base_currency)
+  const money = (value: string) => formatMoney(value, data.currency ?? organisation.base_currency)
   const state = invoiceState(data)
   const label = invoiceLabel(data)
   const noun = kindName(data.kind)
@@ -339,6 +339,7 @@ export function InvoicePage() {
           customerId={data.customer_id}
           available={data.balance}
           applyPath={`/sales/invoices/${data.id}/apply`}
+          currency={data.currency}
         />
       )}
 

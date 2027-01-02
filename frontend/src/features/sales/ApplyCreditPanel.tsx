@@ -17,21 +17,24 @@ interface Props {
   available: string
   /** Where the allocations are sent: the credit note's or the payment's apply address. */
   applyPath: string
+  /** The currency of the credit; `null` is the company's own. Only invoices in it are offered. */
+  currency?: string | null
 }
 
 /** Puts credit, from a credit note or a payment, against the customer's open invoices. */
-export function ApplyCreditPanel({ customerId, available, applyPath }: Props) {
+export function ApplyCreditPanel({ customerId, available, applyPath, currency = null }: Props) {
   const organisation = useOrganisation()
   const key = useSalesKey()
   const refresh = useRefreshSales()
   const [typed, setTyped] = useState<Record<number, string>>({})
-  const money = (value: string) => formatMoney(value, organisation.base_currency)
+  const money = (value: string) => formatMoney(value, currency ?? organisation.base_currency)
 
   const open = useQuery({
     queryKey: key('open-invoices', String(customerId)),
     queryFn: () => apiFetch<InvoiceSummary[]>(`/sales/customers/${customerId}/open-invoices`),
   })
-  const invoices = open.data ?? []
+  // Credit settles invoices in its own currency only.
+  const invoices = (open.data ?? []).filter((invoice) => invoice.currency === currency)
   const problemWith = (invoice: InvoiceSummary) => {
     const value = (typed[invoice.id] ?? '').trim()
     if (value === '') return null

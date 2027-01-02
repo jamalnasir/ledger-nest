@@ -39,9 +39,9 @@ def unapplied_credit(session: Session, as_of: date) -> dict[int, Decimal]:
     def add(vendor_id: int, amount: Decimal) -> None:
         credit[vendor_id] = credit.get(vendor_id, ZERO) + amount
 
-    applied = credited_amounts(session, as_of=as_of, by_vendor_credit=True)
+    applied = credited_amounts(session, as_of=as_of, by_vendor_credit=True, base=True)
     vendor_credits = session.execute(
-        select(Bill.id, Bill.vendor_id, Bill.total).where(
+        select(Bill.id, Bill.vendor_id, Bill.base_total).where(
             Bill.kind == BillKind.VENDOR_CREDIT,
             Bill.status == BillStatus.POSTED,
             Bill.bill_date <= as_of,
@@ -52,13 +52,13 @@ def unapplied_credit(session: Session, as_of: date) -> dict[int, Decimal]:
 
     allocated = dict(
         session.execute(
-            select(BillAllocation.payment_id, func.sum(BillAllocation.amount))
+            select(BillAllocation.payment_id, func.sum(BillAllocation.payment_base_amount))
             .where(BillAllocation.allocated_on <= as_of)
             .group_by(BillAllocation.payment_id)
         ).all()
     )
     payments = session.execute(
-        select(VendorPayment.id, VendorPayment.vendor_id, VendorPayment.amount).where(
+        select(VendorPayment.id, VendorPayment.vendor_id, VendorPayment.base_amount).where(
             VendorPayment.status == PaymentStatus.POSTED, VendorPayment.payment_date <= as_of
         )
     )
@@ -76,18 +76,19 @@ def aged_payables(session: Session, as_of: date) -> AgedPayablesOut:
     a later void changes the report for earlier dates too.
     """
     bills = session.execute(
-        select(Bill.id, Bill.vendor_id, Bill.due_date, Bill.total).where(
+        select(Bill.id, Bill.vendor_id, Bill.due_date, Bill.base_total).where(
             Bill.kind == BillKind.BILL,
             Bill.status == BillStatus.POSTED,
             Bill.bill_date <= as_of,
         )
     ).all()
-    paid = paid_amounts(session, as_of=as_of)
-    credited = credited_amounts(session, as_of=as_of)
+    # In the company's currency, so documents in several currencies add up.
+    paid = paid_amounts(session, as_of=as_of, base=True)
+    credited = credited_amounts(session, as_of=as_of, base=True)
 
     by_vendor: dict[int, dict[str, Decimal]] = {}
     for bill in bills:
-        owed = bill.total - paid.get(bill.id, ZERO) - credited.get(bill.id, ZERO)
+        owed = bill.base_total - paid.get(bill.id, ZERO) - credited.get(bill.id, ZERO)
         if owed <= 0:
             continue
         amounts = by_vendor.setdefault(bill.vendor_id, dict.fromkeys(BUCKETS, ZERO))

@@ -174,7 +174,7 @@ def item_report(session: Session, date_from: date, date_to: date) -> ItemReportO
         select(
             InvoiceLine.item_id,
             func.sum(InvoiceLine.quantity * sale_sign),
-            func.sum(InvoiceLine.amount * sale_sign),
+            func.sum(InvoiceLine.amount * sale_sign * func.coalesce(Invoice.exchange_rate, 1)),
         )
         .join(Invoice, Invoice.id == InvoiceLine.invoice_id)
         .where(
@@ -189,7 +189,7 @@ def item_report(session: Session, date_from: date, date_to: date) -> ItemReportO
         select(
             BillLine.item_id,
             func.sum(BillLine.quantity * purchase_sign),
-            func.sum(BillLine.amount * purchase_sign),
+            func.sum(BillLine.amount * purchase_sign * func.coalesce(Bill.exchange_rate, 1)),
         )
         .join(Bill, Bill.id == BillLine.bill_id)
         .where(

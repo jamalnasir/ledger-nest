@@ -11,6 +11,7 @@ import { RegisterPage } from '../features/auth/RegisterPage.tsx'
 import { BankAccountPage } from '../features/banking/BankAccountPage.tsx'
 import { BankAccountsPage } from '../features/banking/BankAccountsPage.tsx'
 import { DashboardPage } from '../features/dashboard/DashboardPage.tsx'
+import { AssetsPage } from '../features/assets/AssetsPage.tsx'
 import { AccountsPage } from '../features/ledger/AccountsPage.tsx'
 import { AccountTransactionsPage } from '../features/ledger/AccountTransactionsPage.tsx'
 import { DimensionsPage } from '../features/ledger/DimensionsPage.tsx'
@@ -20,6 +21,7 @@ import { JournalListPage } from '../features/ledger/JournalListPage.tsx'
 import { LedgerLayout } from '../features/ledger/LedgerLayout.tsx'
 import { OpeningBalancesPage } from '../features/ledger/OpeningBalancesPage.tsx'
 import { PeriodsPage } from '../features/ledger/PeriodsPage.tsx'
+import { RevaluationPage } from '../features/ledger/RevaluationPage.tsx'
 import { BillFormPage } from '../features/purchases/BillFormPage.tsx'
 import { BillListPage } from '../features/purchases/BillListPage.tsx'
 import { BillPage } from '../features/purchases/BillPage.tsx'
@@ -141,6 +143,8 @@ export const router = createBrowserRouter([
               { path: 'periods', element: <PeriodsPage /> },
               { path: 'dimensions', element: <DimensionsPage /> },
               { path: 'opening-balances', element: <OpeningBalancesPage /> },
+              { path: 'assets', element: <AssetsPage /> },
+              { path: 'revaluation', element: <RevaluationPage /> },
             ],
           },
           {

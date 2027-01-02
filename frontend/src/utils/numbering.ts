@@ -13,6 +13,8 @@ const DEFAULTS: NumberFormats = {
   expense: { prefix: 'EXP', padding: 4 },
   stock_adjustment: { prefix: 'ADJ', padding: 4 },
   stock_transfer: { prefix: 'TRF', padding: 4 },
+  depreciation: { prefix: 'DEP', padding: 4 },
+  revaluation: { prefix: 'REV', padding: 4 },
 }
 
 let formats: NumberFormats = DEFAULTS

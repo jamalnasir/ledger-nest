@@ -23,6 +23,7 @@ import { formatDate, todayIso } from '../../utils/dates.ts'
 import { fromUnits, isAmount, toUnits } from '../../utils/decimal.ts'
 import { formatMoney } from '../../utils/money.ts'
 import { useOrganisation } from '../auth/auth-context.ts'
+import { currencyOptions, isRate, useLastRate } from '../ledger/currency.ts'
 import { postableAccounts, useAccounts } from '../ledger/ledger-api.ts'
 import { billLabel, useVendors, useRefreshPurchases, usePurchasesKey } from './purchases-api.ts'
 
@@ -45,6 +46,9 @@ export function PaymentFormPage() {
   const [received, setReceived] = useState('')
   const [reference, setReference] = useState('')
   const [notes, setNotes] = useState('')
+  // `null`: not chosen yet, so the currency of the bill the page was opened for.
+  const [chosenCurrency, setChosenCurrency] = useState<string | null>(null)
+  const [typedRate, setTypedRate] = useState('')
   // What the user typed against each bill, by bill id.
   const [typed, setTyped] = useState<Record<number, string>>({})
   // One key for the life of this form: pressing Save twice records one payment, not two.
@@ -59,9 +63,15 @@ export function PaymentFormPage() {
   const assetAccounts = postableAccounts(accounts.data ?? []).filter((a) => a.type === 'asset')
   // The bank account is 1010 in the default chart.
   const source = sourceId || String(assetAccounts.find((a) => a.code === '1010')?.id ?? '')
-  const money = (value: string) => formatMoney(value, organisation.base_currency)
+  // A payment is in one currency, and settles bills in that currency.
+  const allOpen = open.data ?? []
+  const currency =
+    chosenCurrency ?? allOpen.find((i) => String(i.id) === preselected)?.currency ?? ''
+  const lastRate = useLastRate(currency).data
+  const rate = typedRate || lastRate || ''
+  const money = (value: string) => formatMoney(value, currency || organisation.base_currency)
 
-  const bills = open.data ?? []
+  const bills = allOpen.filter((bill) => (bill.currency ?? '') === currency)
   // The bill the page was opened for starts out paid in full.
   const amountFor = (bill: BillSummary) =>
     typed[bill.id] ??
@@ -82,6 +92,7 @@ export function PaymentFormPage() {
     receivedValid &&
     amount > 0n &&
     onAccount >= 0n &&
+    (currency === '' || isRate(rate)) &&
     bills.every((bill) => problemWith(bill) === null)
 
   const save = useMutation({
@@ -93,6 +104,8 @@ export function PaymentFormPage() {
           vendor_id: Number(vendorId),
           payment_date: paymentDate,
           amount: fromUnits(amount),
+          currency: currency || null,
+          exchange_rate: currency ? rate.trim() : null,
           payment_account_id: Number(source),
           reference: reference.trim() || null,
           notes: notes.trim() || null,
@@ -167,6 +180,30 @@ export function PaymentFormPage() {
                   : undefined
             }
           />
+          <NativeSelect
+            label="Currency"
+            value={currency}
+            onChange={(event) => {
+              setChosenCurrency(event.currentTarget.value)
+              setTypedRate('')
+              setTyped({})
+            }}
+            data={currencyOptions(
+              organisation.base_currency,
+              allOpen.map((bill) => bill.currency),
+            )}
+          />
+          {currency !== '' && (
+            <TextInput
+              label="Exchange rate"
+              description={`What 1 ${currency} is worth in ${organisation.base_currency}`}
+              inputMode="decimal"
+              w={170}
+              value={rate}
+              onChange={(event) => setTypedRate(event.currentTarget.value)}
+              error={rate !== '' && !isRate(rate) ? 'Enter a rate like 1.0850' : undefined}
+            />
+          )}
           <TextInput
             label="Reference"
             description="Optional, such as a bank reference"
@@ -178,7 +215,7 @@ export function PaymentFormPage() {
 
         {vendorId === '' && <Text c="dimmed">Choose a vendor to see their open bills.</Text>}
         {vendorId !== '' && open.isPending && <Loader aria-label="Loading bills" />}
-        {open.data?.length === 0 && (
+        {open.data && bills.length === 0 && (
           <Alert color="blue" variant="light">
             This vendor has no bills waiting for payment. Enter the amount paid to record a
             prepayment.

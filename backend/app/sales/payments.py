@@ -9,11 +9,12 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.db import utcnow_seconds
-from app.ledger import journals, numbering
+from app.ledger import exchange, journals, numbering
 from app.ledger.common import Actor, audit
+from app.ledger.documents import tenant_money_places
 from app.ledger.models import Account, AccountType, JournalEntry, JournalLine
 from app.sales.customers import get_customer
-from app.sales.invoices import check_allocations, invoice_label
+from app.sales.invoices import check_allocations, invoice_label, settle_base
 from app.sales.models import (
     Customer,
     CustomerPayment,
@@ -27,6 +28,10 @@ from app.sales.settings import receivable_account
 PAYMENT_SEQUENCE = "customer_payment"
 SOURCE_TYPE = "customer_payment"
 ZERO = Decimal(0)
+# Money received is a debit to the bank and a credit to receivables. When a payment gives
+# more of the company's currency than the invoice was booked at, receivables are debited
+# with the difference, and that is a gain.
+MONEY_SIDE, CONTROL_SIDE, SIGN = "debit", "credit", 1
 
 
 def payment_label(payment: CustomerPayment) -> str:
@@ -78,17 +83,31 @@ def record_payment(
             "Money received goes into an asset account, such as a bank account",
         )
 
+    currency, rate = exchange.document_currency(session, body.currency, body.exchange_rate)
+    places = tenant_money_places(session, actor.tenant_id)
     wanted = {allocation.invoice_id: allocation.amount for allocation in body.allocations}
-    invoices = check_allocations(session, customer, wanted, body.amount)
-    control_amounts: dict[int, Decimal] = {}
+    invoices = check_allocations(session, customer, wanted, body.amount, currency)
+    base_amount = exchange.to_base(body.amount, rate, places)
+    # For each control account: the amount in the payment's currency and in the company's.
+    control_amounts: dict[int, tuple[Decimal, Decimal]] = {}
+
+    def add(account_id: int, amount: Decimal, base: Decimal) -> None:
+        foreign, so_far = control_amounts.get(account_id, (ZERO, ZERO))
+        control_amounts[account_id] = (foreign + amount, so_far + base)
+
+    # For each invoice: what it is relieved of, and what the payment gives, in the
+    # company's currency. They differ when the two were booked at different rates.
+    parts: dict[int, tuple[Decimal, Decimal]] = {}
+    left, left_base = body.amount, base_amount
     for invoice_id, amount in wanted.items():
+        given = exchange.share(amount, left, left_base, rate, places)
+        left, left_base = left - amount, left_base - given
+        parts[invoice_id] = (settle_base(session, invoices[invoice_id], amount, places), given)
         account_id = invoices[invoice_id].receivable_account_id
         if account_id is not None:
-            control_amounts[account_id] = control_amounts.get(account_id, ZERO) + amount
-    unallocated = body.amount - sum(wanted.values(), ZERO)
-    if unallocated:
-        account_id = receivable_account(session).id
-        control_amounts[account_id] = control_amounts.get(account_id, ZERO) + unallocated
+            add(account_id, amount, given)
+    if left:
+        add(receivable_account(session).id, left, left_base)
     if deposit.id in control_amounts:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -100,6 +119,9 @@ def record_payment(
         number=journals.next_number(session, PAYMENT_SEQUENCE),
         payment_date=body.payment_date,
         amount=body.amount,
+        currency=currency,
+        exchange_rate=rate,
+        base_amount=base_amount,
         deposit_account_id=deposit.id,
         reference=body.reference or None,
         notes=body.notes or None,
@@ -107,7 +129,13 @@ def record_payment(
         idempotency_hash=idempotency_hash,
         created_by_id=actor.user_id,
         allocations=[
-            PaymentAllocation(invoice_id=invoice_id, amount=amount, allocated_on=body.payment_date)
+            PaymentAllocation(
+                invoice_id=invoice_id,
+                amount=amount,
+                base_amount=parts[invoice_id][0],
+                payment_base_amount=parts[invoice_id][1],
+                allocated_on=body.payment_date,
+            )
             for invoice_id, amount in wanted.items()
         ],
     )
@@ -123,13 +151,24 @@ def record_payment(
         source_type=SOURCE_TYPE,
         source_id=payment.id,
         created_by_id=actor.user_id,
-        lines=_entry_lines(deposit.id, payment.amount, control_amounts),
+        currency=currency,
+        exchange_rate=rate,
+        lines=_entry_lines(deposit.id, payment.amount, base_amount, control_amounts, rate),
     )
     session.add(entry)
     session.flush()
     journals.post_entry(session, actor, entry)
     payment.journal_entry_id = entry.id
     session.flush()
+    for invoice_id, (settled, given) in parts.items():
+        _post_difference(
+            session,
+            actor,
+            payment,
+            invoices[invoice_id],
+            SIGN * (given - settled),
+            body.payment_date,
+        )
     audit(
         session,
         actor,
@@ -148,16 +187,56 @@ def record_payment(
 
 
 def _entry_lines(
-    money_account_id: int, amount: Decimal, control_amounts: dict[int, Decimal]
+    money_account_id: int,
+    amount: Decimal,
+    base_amount: Decimal,
+    control_amounts: dict[int, tuple[Decimal, Decimal]],
+    rate: Decimal | None,
 ) -> list[JournalLine]:
-    """Money received: debit the bank, credit accounts receivable."""
-    return [
-        JournalLine(line_no=1, account_id=money_account_id, debit=amount),
-        *(
-            JournalLine(line_no=number, account_id=account_id, credit=part)
-            for number, (account_id, part) in enumerate(control_amounts.items(), start=2)
-        ),
+    """Money received: debit the bank, credit accounts receivable.
+
+    In a foreign currency each line also keeps the amount in that currency.
+    """
+    foreign = rate is not None
+    money = JournalLine(
+        account_id=money_account_id,
+        **{MONEY_SIDE: base_amount, f"foreign_{MONEY_SIDE}": amount if foreign else ZERO},
+    )
+    control = [
+        JournalLine(
+            account_id=account_id,
+            **{CONTROL_SIDE: base, f"foreign_{CONTROL_SIDE}": part if foreign else ZERO},
+        )
+        for account_id, (part, base) in control_amounts.items()
     ]
+    # Debits first, as an entry is usually written.
+    lines = [money, *control] if MONEY_SIDE == "debit" else [*control, money]
+    for number, line in enumerate(lines, start=1):
+        line.line_no = number
+    return lines
+
+
+def _post_difference(
+    session: Session,
+    actor: Actor,
+    payment: CustomerPayment,
+    invoice: Invoice,
+    control_debit: Decimal,
+    on: date,
+) -> None:
+    """Posts the exchange gain or loss between a payment and an invoice it settles."""
+    if control_debit and invoice.receivable_account_id is not None:
+        exchange.post_difference(
+            session,
+            actor,
+            on=on,
+            control_account_id=invoice.receivable_account_id,
+            control_debit=control_debit,
+            description=f"Exchange difference: payment {payment_label(payment)} and invoice "
+            f"{invoice_label(invoice)}",
+            source_type=SOURCE_TYPE,
+            source_id=payment.id,
+        )
 
 
 def _require_posted(payment: CustomerPayment) -> None:
@@ -170,24 +249,43 @@ def apply_payment(
 ) -> None:
     """Puts money left on a payment against the customer's invoices.
 
-    Nothing is posted to the ledger: the payment already reduced accounts receivable.
+    The payment already reduced accounts receivable, so nothing is posted, unless it is
+    in a foreign currency and the invoice was booked at another rate: the difference is
+    then an exchange gain or loss.
     """
     _require_posted(payment)
     customer = get_customer(session, payment.customer_id)
-    invoices = check_allocations(session, customer, wanted, payment.amount - _allocated(payment))
+    left = payment.amount - _allocated(payment)
+    invoices = check_allocations(session, customer, wanted, left, payment.currency)
+    left_base = payment.base_amount - sum(
+        (allocation.payment_base_amount for allocation in payment.allocations), ZERO
+    )
+    places = tenant_money_places(session, actor.tenant_id)
+    applied_on = max(on, payment.payment_date)
     existing = {allocation.invoice_id: allocation for allocation in payment.allocations}
+    differences: list[tuple[Invoice, Decimal]] = []
     for invoice_id, amount in wanted.items():
+        settled = settle_base(session, invoices[invoice_id], amount, places)
+        given = exchange.share(amount, left, left_base, payment.exchange_rate, places)
+        left, left_base = left - amount, left_base - given
+        differences.append((invoices[invoice_id], given - settled))
         if invoice_id in existing:
             existing[invoice_id].amount += amount
+            existing[invoice_id].base_amount += settled
+            existing[invoice_id].payment_base_amount += given
         else:
             payment.allocations.append(
                 PaymentAllocation(
                     invoice_id=invoice_id,
                     amount=amount,
-                    allocated_on=max(on, payment.payment_date),
+                    base_amount=settled,
+                    payment_base_amount=given,
+                    allocated_on=applied_on,
                 )
             )
     session.flush()
+    for invoice, difference in differences:
+        _post_difference(session, actor, payment, invoice, SIGN * difference, applied_on)
     audit(
         session,
         actor,
@@ -221,8 +319,14 @@ def unapply_payment(
             "amount": f"{allocation.amount:.4f}",
         },
     )
+    difference = allocation.payment_base_amount - allocation.base_amount
     payment.allocations.remove(allocation)
     session.flush()
+    if difference:
+        invoice = session.scalars(select(Invoice).where(Invoice.id == invoice_id)).one()
+        _post_difference(
+            session, actor, payment, invoice, -SIGN * difference, utcnow_seconds().date()
+        )
 
 
 def void_payment(
@@ -232,6 +336,17 @@ def void_payment(
     if payment.status is not PaymentStatus.POSTED or payment.journal_entry_id is None:
         raise HTTPException(status.HTTP_409_CONFLICT, "This payment is already void")
     label = payment_label(payment)
+    # Exchange differences posted for the invoices it settled are taken back with it.
+    invoice_ids = [allocation.invoice_id for allocation in payment.allocations]
+    settled = {
+        invoice.id: invoice
+        for invoice in session.scalars(select(Invoice).where(Invoice.id.in_(invoice_ids)))
+    }
+    for allocation in payment.allocations:
+        difference = allocation.payment_base_amount - allocation.base_amount
+        _post_difference(
+            session, actor, payment, settled[allocation.invoice_id], -SIGN * difference, on
+        )
     entry = journals.get_entry(session, payment.journal_entry_id, lock=True)
     journals.reverse_entry(session, actor, entry, on, f"Void of payment {label}", document=True)
     payment.status = PaymentStatus.VOID
@@ -260,6 +375,8 @@ def _summary_fields(payment: CustomerPayment, customer_name: str, allocated: Dec
         "customer_name": customer_name,
         "payment_date": payment.payment_date,
         "amount": payment.amount,
+        "currency": payment.currency,
+        "exchange_rate": payment.exchange_rate,
         "unallocated": payment.amount - allocated
         if payment.status is PaymentStatus.POSTED
         else ZERO,

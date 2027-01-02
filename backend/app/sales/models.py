@@ -211,6 +211,12 @@ class Invoice(IdMixin, CompanyScoped, Base):
     subtotal: Mapped[Money] = mapped_column(default=Decimal(0))
     tax_total: Mapped[Money] = mapped_column(default=Decimal(0))
     total: Mapped[Money] = mapped_column(default=Decimal(0))
+    # Set on a document in another currency than the company's: the currency, and what
+    # one unit of it was worth in the company's currency. All amounts here are in it.
+    currency: Mapped[str | None] = mapped_column(String(3))
+    exchange_rate: Mapped[Decimal | None] = mapped_column(Numeric(18, 8))
+    # The total in the company's currency, as posted to accounts receivable. Set on posting.
+    base_total: Mapped[Money] = mapped_column(default=Decimal(0))
     # Both are set when the invoice is posted.
     receivable_account_id: Mapped[int | None] = mapped_column(BigId)
     journal_entry_id: Mapped[int | None] = mapped_column(BigId)
@@ -313,6 +319,12 @@ class CustomerPayment(IdMixin, CompanyScoped, Base):
     )
     payment_date: Mapped[date] = mapped_column(Date)
     amount: Mapped[Money]
+    # Set on a document in another currency than the company's: the currency, and what
+    # one unit of it was worth in the company's currency. All amounts here are in it.
+    currency: Mapped[str | None] = mapped_column(String(3))
+    exchange_rate: Mapped[Decimal | None] = mapped_column(Numeric(18, 8))
+    # The amount in the company's currency.
+    base_amount: Mapped[Money] = mapped_column(default=Decimal(0))
     # The bank or cash account the money went into.
     deposit_account_id: Mapped[int] = mapped_column(BigId)
     reference: Mapped[str | None] = mapped_column(String(100))
@@ -355,6 +367,10 @@ class PaymentAllocation(IdMixin, CompanyScoped, Base):
     payment_id: Mapped[int] = mapped_column(BigId)
     invoice_id: Mapped[int] = mapped_column(BigId)
     amount: Mapped[Money]
+    # What that was in the company's currency: on the document settled, and on the
+    # payment. They differ when the two were booked at different rates.
+    base_amount: Mapped[Money] = mapped_column(default=Decimal(0))
+    payment_base_amount: Mapped[Money] = mapped_column(default=Decimal(0))
     # The day the money was put against the invoice: the payment date, or later for credit
     # that was applied afterwards. Reports as of an earlier date leave it out.
     allocated_on: Mapped[date] = mapped_column(Date)
@@ -381,6 +397,10 @@ class CreditAllocation(IdMixin, CompanyScoped, Base):
     credit_note_id: Mapped[int] = mapped_column(BigId)
     invoice_id: Mapped[int] = mapped_column(BigId)
     amount: Mapped[Money]
+    # What that was in the company's currency: on the document settled, and on the
+    # credit it was taken from. They differ when the two were booked at different rates.
+    base_amount: Mapped[Money] = mapped_column(default=Decimal(0))
+    credit_base_amount: Mapped[Money] = mapped_column(default=Decimal(0))
     allocated_on: Mapped[date] = mapped_column(Date)
 
 

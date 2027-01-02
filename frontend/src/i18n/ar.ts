@@ -41,6 +41,8 @@ export const ar: Record<string, string> = {
   Platform: 'المنصة',
   'Products and services': 'المنتجات والخدمات',
   Inventory: 'المخزون',
+  'Fixed assets': 'الأصول الثابتة',
+  'Currency revaluation': 'إعادة تقييم العملات',
   'Stock on hand': 'المخزون المتوفر',
   'Stock adjustments': 'تسويات المخزون',
   'Stock transfers': 'تحويلات المخزون',

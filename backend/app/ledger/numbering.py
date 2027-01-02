@@ -25,6 +25,8 @@ SEQUENCES: dict[str, tuple[str, str]] = {
     "expense": ("Expenses", "EXP"),
     "stock_adjustment": ("Stock adjustments", "ADJ"),
     "stock_transfer": ("Stock transfers", "TRF"),
+    "depreciation": ("Depreciation runs", "DEP"),
+    "revaluation": ("Currency revaluations", "REV"),
 }
 DEFAULT_PADDING = 4
 

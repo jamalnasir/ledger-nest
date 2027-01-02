@@ -53,7 +53,8 @@ export function InvoiceListPage() {
     placeholderData: keepPreviousData,
   })
   const pages = Math.ceil((invoices.data?.total ?? 0) / PAGE_SIZE)
-  const money = (value: string) => formatMoney(value, organisation.base_currency)
+  const money = (value: string, currency: string | null) =>
+    formatMoney(value, currency ?? organisation.base_currency)
 
   return (
     <>
@@ -143,9 +144,9 @@ export function InvoiceListPage() {
                     <Table.Td>{invoice.customer_name}</Table.Td>
                     <Table.Td>{formatDate(invoice.invoice_date)}</Table.Td>
                     {kind === 'invoice' && <Table.Td>{formatDate(invoice.due_date)}</Table.Td>}
-                    <Table.Td ta="right">{money(invoice.total)}</Table.Td>
+                    <Table.Td ta="right">{money(invoice.total, invoice.currency)}</Table.Td>
                     <Table.Td ta="right">
-                      {invoice.status === 'posted' ? money(invoice.balance) : ''}
+                      {invoice.status === 'posted' ? money(invoice.balance, invoice.currency) : ''}
                     </Table.Td>
                     <Table.Td>
                       <Badge color={state.color} variant="light">

@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.ledger.documents import tenant_money_places
+from app.ledger.exchange import to_base
 from app.purchases.models import (
     Bill,
     BillKind,
@@ -55,7 +56,13 @@ def tax_report(session: Session, date_from: date, date_to: date) -> TaxReportOut
     report = _Report()
 
     sales = session.execute(
-        select(InvoiceLine.tax_rate_id, InvoiceLine.amount, InvoiceLine.tax_amount, Invoice.kind)
+        select(
+            InvoiceLine.tax_rate_id,
+            InvoiceLine.amount,
+            InvoiceLine.tax_amount,
+            Invoice.kind,
+            Invoice.exchange_rate,
+        )
         .join(Invoice, Invoice.id == InvoiceLine.invoice_id)
         .where(
             Invoice.status == InvoiceStatus.POSTED,
@@ -63,7 +70,10 @@ def tax_report(session: Session, date_from: date, date_to: date) -> TaxReportOut
             Invoice.invoice_date <= date_to,
         )
     )
-    for rate_id, amount, tax, kind in sales:
+    # A document in a foreign currency is reported in the company's, at its own rate.
+    for rate_id, foreign_amount, foreign_tax, kind, exchange_rate in sales:
+        amount = to_base(foreign_amount, exchange_rate, places)
+        tax = to_base(foreign_tax, exchange_rate, places)
         sign = -1 if kind is InvoiceKind.CREDIT_NOTE else 1
         rate = rates.get(rate_id) if rate_id is not None else None
         if rate is None:
@@ -103,6 +113,7 @@ def tax_report(session: Session, date_from: date, date_to: date) -> TaxReportOut
             BillLine.tax_amount,
             BillLine.reverse_tax_amount,
             Bill.kind,
+            Bill.exchange_rate,
         )
         .join(Bill, Bill.id == BillLine.bill_id)
         .where(
@@ -111,9 +122,13 @@ def tax_report(session: Session, date_from: date, date_to: date) -> TaxReportOut
             Bill.bill_date <= date_to,
         )
     )
-    for rate_id, amount, tax, reverse_tax, bill_kind in purchases:
+    for rate_id, amount, tax, reverse_tax, bill_kind, exchange_rate in purchases:
         add_purchase(
-            rate_id, amount, tax, reverse_tax, -1 if bill_kind is BillKind.VENDOR_CREDIT else 1
+            rate_id,
+            to_base(amount, exchange_rate, places),
+            to_base(tax, exchange_rate, places),
+            to_base(reverse_tax, exchange_rate, places),
+            -1 if bill_kind is BillKind.VENDOR_CREDIT else 1,
         )
 
     paid_on_the_spot = session.execute(

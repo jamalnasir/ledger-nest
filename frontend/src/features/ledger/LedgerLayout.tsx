@@ -7,6 +7,8 @@ const TABS = [
   { value: '/ledger/periods', label: 'Periods' },
   { value: '/ledger/dimensions', label: 'Branches and departments' },
   { value: '/ledger/opening-balances', label: 'Opening balances' },
+  { value: '/ledger/assets', label: 'Fixed assets' },
+  { value: '/ledger/revaluation', label: 'Currency revaluation' },
 ]
 
 export function LedgerLayout() {

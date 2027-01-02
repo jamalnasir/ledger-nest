@@ -45,7 +45,7 @@ export function PaymentPage() {
   if (payment.isPending) return <Loader aria-label="Loading payment" />
   if (payment.error) return <FormError error={payment.error} />
   const data = payment.data
-  const money = (value: string) => formatMoney(value, organisation.base_currency)
+  const money = (value: string) => formatMoney(value, data.currency ?? organisation.base_currency)
   const label = paymentLabel(data)
   const isAccountant = can(organisation, 'purchases', 'post')
   const unallocated = toUnits(data.unallocated) > 0n
@@ -134,6 +134,7 @@ export function PaymentPage() {
           vendorId={data.vendor_id}
           available={data.unallocated}
           applyPath={`${path}/apply`}
+          currency={data.currency}
         />
       )}
 

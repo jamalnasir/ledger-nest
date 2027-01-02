@@ -15,6 +15,7 @@ import {
   Title,
 } from '@mantine/core'
 import { useMutation, useQuery } from '@tanstack/react-query'
+import { useEffect } from 'react'
 import { useFieldArray, useForm, useWatch } from 'react-hook-form'
 import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import { z } from 'zod'
@@ -28,6 +29,7 @@ import { todayIso } from '../../utils/dates.ts'
 import { currencyPlaces, fromUnits, isAmount, includedTax, multiplyUnits, toUnits } from '../../utils/decimal.ts'
 import { formatMoney } from '../../utils/money.ts'
 import { useOrganisation } from '../auth/auth-context.ts'
+import { currencyOptions, isRate, useLastRate } from '../ledger/currency.ts'
 import {
   useInventorySettings,
   useWarehouses,
@@ -76,7 +78,14 @@ const schema = z
     branch_id: z.string(),
     department_id: z.string(),
     prices_include_tax: z.boolean(),
+    // Empty: the company's own currency.
+    currency: z.string(),
+    exchange_rate: z.string().trim(),
     lines: z.array(lineSchema).min(1),
+  })
+  .refine((values) => values.currency === '' || isRate(values.exchange_rate), {
+    message: 'Enter a rate like 1.0850',
+    path: ['exchange_rate'],
   })
   .refine((values) => !values.due_date || values.due_date >= values.invoice_date, {
     message: 'The due date is before the invoice date',
@@ -151,8 +160,6 @@ function InvoiceForm({ kind, accounts, customers, taxRates, invoice }: FormProps
   const navigate = useNavigate()
   const refresh = useRefreshSales()
   const canPost = can(organisation, 'sales', 'post')
-  const places = currencyPlaces(organisation.base_currency)
-  const money = (units: bigint) => formatMoney(fromUnits(units), organisation.base_currency)
 
   const incomeAccounts = postableAccounts(accounts).filter((a) => a.type === 'income')
   // Sales is 4000 in the default chart; otherwise the first income account.
@@ -188,6 +195,8 @@ function InvoiceForm({ kind, accounts, customers, taxRates, invoice }: FormProps
           reference: invoice.reference ?? '',
           notes: invoice.notes ?? '',
           prices_include_tax: invoice.prices_include_tax,
+          currency: invoice.currency ?? '',
+          exchange_rate: invoice.exchange_rate ?? '',
           branch_id: invoice.branch_id === null ? '' : String(invoice.branch_id),
           department_id: invoice.department_id === null ? '' : String(invoice.department_id),
           lines: invoice.lines.map((line) => ({
@@ -209,6 +218,8 @@ function InvoiceForm({ kind, accounts, customers, taxRates, invoice }: FormProps
           branch_id: '',
           department_id: '',
           prices_include_tax: false,
+          currency: '',
+          exchange_rate: '',
           lines: [blankLine],
           // What another page worked out, such as a document that was read: a start
           // to check and change, like anything typed here.
@@ -216,6 +227,16 @@ function InvoiceForm({ kind, accounts, customers, taxRates, invoice }: FormProps
         },
   })
   const lines = useFieldArray({ control: form.control, name: 'lines' })
+  // The amounts on the form are in the document's currency.
+  const foreign = useWatch({ control: form.control, name: 'currency' })
+  const currency = foreign || organisation.base_currency
+  const places = currencyPlaces(currency)
+  const money = (units: bigint) => formatMoney(fromUnits(units), currency)
+  // A foreign currency starts from the rate last used for it.
+  const lastRate = useLastRate(foreign).data
+  useEffect(() => {
+    if (lastRate && !form.getValues('exchange_rate')) form.setValue('exchange_rate', lastRate)
+  }, [lastRate, form])
   const watched = useWatch({ control: form.control, name: 'lines' })
   const customerId = useWatch({ control: form.control, name: 'customer_id' })
   const customer = customers.find((c) => String(c.id) === customerId)
@@ -252,6 +273,8 @@ function InvoiceForm({ kind, accounts, customers, taxRates, invoice }: FormProps
         reference: values.reference || null,
         notes: values.notes || null,
         prices_include_tax: values.prices_include_tax,
+        currency: values.currency || null,
+        exchange_rate: values.currency ? values.exchange_rate : null,
         branch_id: values.branch_id ? Number(values.branch_id) : null,
         department_id: values.department_id ? Number(values.department_id) : null,
         lines: values.lines.map((line) => ({
@@ -344,6 +367,21 @@ function InvoiceForm({ kind, accounts, customers, taxRates, invoice }: FormProps
             error={errors.reference?.message}
             {...form.register('reference')}
           />
+          <NativeSelect
+            label="Currency"
+            data={currencyOptions(organisation.base_currency, [invoice?.currency ?? null])}
+            {...form.register('currency')}
+          />
+          {foreign !== '' && (
+            <TextInput
+              label="Exchange rate"
+              description={`What 1 ${foreign} is worth in ${organisation.base_currency}`}
+              inputMode="decimal"
+              w={170}
+              error={errors.exchange_rate?.message}
+              {...form.register('exchange_rate')}
+            />
+          )}
           {branches.length > 0 && (
             <NativeSelect
               label="Branch"

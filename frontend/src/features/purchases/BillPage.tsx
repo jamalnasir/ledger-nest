@@ -80,7 +80,7 @@ export function BillPage() {
   if (bill.isPending) return <Loader aria-label="Loading bill" />
   if (bill.error) return <FormError error={bill.error} />
   const data = bill.data
-  const money = (value: string) => formatMoney(value, organisation.base_currency)
+  const money = (value: string) => formatMoney(value, data.currency ?? organisation.base_currency)
   const state = billState(data)
   const label = billLabel(data)
   const noun = kindName(data.kind)
@@ -319,6 +319,7 @@ export function BillPage() {
           vendorId={data.vendor_id}
           available={data.balance}
           applyPath={`/purchases/bills/${data.id}/apply`}
+          currency={data.currency}
         />
       )}
 

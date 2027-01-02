@@ -56,6 +56,14 @@ and run with Docker Compose.
     by voiding its bill
   - the history of each item, and a reorder level that marks low stock
   - the stock report shows the inventory account next to it, so a difference is seen
+- Fixed assets: a register of equipment and other things kept for years; straight-line
+  or declining-balance depreciation, posted for every asset up to a month end in one run
+  that catches up missed months; disposal with the gain or loss; assets brought in
+  part-depreciated from another system
+- Foreign currency: invoices, bills, credit notes and payments in any currency, each at
+  its own rate; exchange gains and losses posted when a document is settled at another
+  rate; revaluation of what is open at a period end, taken back the next day; aged
+  balances, the tax report and stock values all in the company's currency
 - Sales and receivables:
   - customers with payment terms, and tax rates
   - quotations: drafted, sent, accepted or declined, as PDF, and turned into an invoice
@@ -171,6 +179,8 @@ stack sends email to Mailpit, at <http://localhost:8025>.
 | `backend/app/ai` | AI providers, the features that use them, and the record of every call |
 | `backend/app/items` | Products and services, and the report of what was sold and bought |
 | `backend/app/inventory` | Warehouses, stock movements and costing, adjustments, transfers |
+| `backend/app/assets` | Fixed asset register, depreciation runs, disposals |
+| `backend/app/currency` | Open foreign balances, last-used rates, revaluation |
 | `backend/app/tax` | Tax calculation, country presets, tax report, electronic invoices |
 | `backend/alembic` | Database migrations |
 | `frontend/src` | React app: `api`, `components`, `features`, `i18n`, `routes`, `utils` |
@@ -286,15 +296,20 @@ Done:
     with a restore check, monitoring, security hardening
 12. Inventory: warehouses, stock from bills and invoices, average and first in, first
     out costing, adjustments and transfers
+13. Fixed assets and depreciation; documents in foreign currencies with exchange gains,
+    losses and revaluation
 
 Not built yet:
 
-- Invoices and bills in a foreign currency, exchange gains and losses, revaluation
+- Bank accounts held in a foreign currency, a table of daily exchange rates, quotations
+  and purchase orders in a foreign currency, and statements for a customer invoiced in
+  several currencies
 - Refunds of customer and vendor credit
 - Vendor statements, and sending purchase orders by email
 - Goods received against a purchase order, and part-billing an order
 - Bank feeds, and matching one statement line to several entries
-- Fixed asset registers, budgets, recurring documents
+- Budgets, recurring documents; depreciation by units of use; revaluing or impairing an
+  asset; part disposals
 - Batches, serial numbers and expiry dates; landed costs; assemblies made from parts;
   stock reserved by an order; selling more than is in stock
 - Sending quotations by email, and attaching receipts to expenses

@@ -14,11 +14,11 @@ from app.core.mail import Attachment, Email
 from app.inventory import postings as stock_postings
 from app.inventory import stock
 from app.items.service import check_items
-from app.ledger import journals, numbering
+from app.ledger import exchange, journals, numbering
 from app.ledger.approvals import check_second_person
 from app.ledger.common import Actor, audit
 from app.ledger.dimensions import check_tags
-from app.ledger.documents import tenant_money_places
+from app.ledger.documents import money_places, tenant_money_places
 from app.ledger.models import Account, AccountType, JournalEntry, JournalLine
 from app.platform.limits import check_can_post_document
 from app.sales.customers import get_customer
@@ -88,14 +88,20 @@ def get_invoice(session: Session, invoice_id: int, *, lock: bool = False) -> Inv
 
 
 def paid_amounts(
-    session: Session, invoice_ids: Iterable[int] | None = None, *, as_of: date | None = None
+    session: Session,
+    invoice_ids: Iterable[int] | None = None,
+    *,
+    as_of: date | None = None,
+    base: bool = False,
 ) -> dict[int, Decimal]:
     """What has been paid on each invoice, from payments that are not void.
 
     With `as_of`, only money put against the invoice on or before that day counts.
+    With `base`, the amounts are in the company's currency, not the invoice's.
     """
+    amount = PaymentAllocation.base_amount if base else PaymentAllocation.amount
     statement = (
-        select(PaymentAllocation.invoice_id, func.sum(PaymentAllocation.amount))
+        select(PaymentAllocation.invoice_id, func.sum(amount))
         .join(CustomerPayment, CustomerPayment.id == PaymentAllocation.payment_id)
         .where(CustomerPayment.status == PaymentStatus.POSTED)
         .group_by(PaymentAllocation.invoice_id)
@@ -116,13 +122,19 @@ def credited_amounts(
     *,
     as_of: date | None = None,
     by_credit_note: bool = False,
+    base: bool = False,
 ) -> dict[int, Decimal]:
     """Credit applied: to each invoice, or with `by_credit_note` from each credit note.
 
     A credit note with credit applied cannot be voided, so every allocation counts.
     """
     column = CreditAllocation.credit_note_id if by_credit_note else CreditAllocation.invoice_id
-    statement = select(column, func.sum(CreditAllocation.amount)).group_by(column)
+    amount = CreditAllocation.amount
+    if base:
+        amount = (
+            CreditAllocation.credit_base_amount if by_credit_note else CreditAllocation.base_amount
+        )
+    statement = select(column, func.sum(amount)).group_by(column)
     if invoice_ids is not None:
         ids = list(invoice_ids)
         if not ids:
@@ -134,7 +146,11 @@ def credited_amounts(
 
 
 def check_allocations(
-    session: Session, customer: Customer, wanted: dict[int, Decimal], available: Decimal
+    session: Session,
+    customer: Customer,
+    wanted: dict[int, Decimal],
+    available: Decimal,
+    currency: str | None = None,
 ) -> dict[int, Invoice]:
     """Checks that `wanted` (amounts by invoice) can be put against the customer's invoices.
 
@@ -169,12 +185,39 @@ def check_allocations(
                 status.HTTP_409_CONFLICT,
                 f"Invoice {label} is {invoice.status.value}, so it cannot be paid",
             )
+        if invoice.currency != currency:
+            base = active_company(session).base_currency
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                f"Invoice {label} is in {invoice.currency or base}. It can be settled only "
+                f"in that currency, not in {currency or base}.",
+            )
         owed = invoice.total - paid.get(invoice_id, ZERO) - credited.get(invoice_id, ZERO)
         if amount > owed:
             raise HTTPException(
                 status.HTTP_409_CONFLICT, f"Invoice {label} has only {owed:.2f} left to pay"
             )
     return invoices
+
+
+def settle_base(session: Session, invoice: Invoice, amount: Decimal, places: int) -> Decimal:
+    """What settling `amount` of an invoice takes off it in the company's currency.
+
+    Call it before the allocation is saved: it reads what is still open.
+    """
+    if invoice.exchange_rate is None:
+        return amount
+    paid = paid_amounts(session, [invoice.id]).get(invoice.id, ZERO)
+    credited = credited_amounts(session, [invoice.id]).get(invoice.id, ZERO)
+    paid_base = paid_amounts(session, [invoice.id], base=True).get(invoice.id, ZERO)
+    credited_base = credited_amounts(session, [invoice.id], base=True).get(invoice.id, ZERO)
+    return exchange.share(
+        amount,
+        invoice.total - paid - credited,
+        invoice.base_total - paid_base - credited_base,
+        invoice.exchange_rate,
+        places,
+    )
 
 
 # --- Drafts --------------------------------------------------------------------------
@@ -246,10 +289,12 @@ def _apply(session: Session, actor: Actor, invoice: Invoice, body: InvoiceIn, *,
     # A draft made while the customer was active can still be saved after that changes.
     if not customer.is_active and (new or invoice.customer_id != customer.id):
         raise HTTPException(status.HTTP_409_CONFLICT, f"{customer.name} is inactive")
-    places = tenant_money_places(session, actor.tenant_id)
+    currency, rate = exchange.document_currency(session, body.currency, body.exchange_rate)
+    places = money_places(currency) if currency else tenant_money_places(session, actor.tenant_id)
     lines = _build_lines(session, body.lines, places, inclusive=body.prices_include_tax)
 
     invoice.customer_id = customer.id
+    invoice.currency, invoice.exchange_rate = currency, rate
     invoice.invoice_date = body.invoice_date
     if invoice.kind is InvoiceKind.INVOICE:
         invoice.due_date = body.due_date or body.invoice_date + timedelta(
@@ -327,7 +372,8 @@ def post_invoice(session: Session, actor: Actor, invoice: Invoice) -> Invoice:
     rates = {
         r.id: r for r in session.scalars(select(TaxRate).where(TaxRate.id.in_(rate_ids))).unique()
     }
-    places = tenant_money_places(session, actor.tenant_id)
+    base_places = tenant_money_places(session, actor.tenant_id)
+    places = money_places(invoice.currency) if invoice.currency else base_places
 
     invoice.number = journals.next_number(session, KINDS[invoice.kind][0])
     label = invoice_label(invoice)
@@ -342,7 +388,7 @@ def post_invoice(session: Session, actor: Actor, invoice: Invoice) -> Invoice:
             for part, share in split_tax(rates[line.tax_rate_id], line.tax_amount, places):
                 tax_by_account[part.account_id] = tax_by_account.get(part.account_id, ZERO) + share
     amounts += [(account_id, "Tax", amount) for account_id, amount in tax_by_account.items()]
-    stock_lines = stock_postings.post_sale(session, invoice, label, places)
+    stock_lines = stock_postings.post_sale(session, invoice, label, base_places)
 
     # The control account (receivables) takes the total on one side, the lines the other.
     control_side, line_side = ("debit", "credit")
@@ -378,6 +424,16 @@ def post_invoice(session: Session, actor: Actor, invoice: Invoice) -> Invoice:
             ),
         ],
     )
+    invoice.base_total = invoice.total
+    if invoice.currency is not None and invoice.exchange_rate is not None:
+        invoice.base_total = exchange.convert_entry(
+            entry,
+            entry.lines[0],
+            invoice.currency,
+            invoice.exchange_rate,
+            base_places,
+            base_only=len(stock_lines),
+        )
     for journal_line in entry.lines:
         journal_line.branch_id = invoice.branch_id
         journal_line.department_id = invoice.department_id
@@ -455,32 +511,62 @@ def apply_credit(
 ) -> None:
     """Puts some or all of a credit note against the customer's invoices.
 
-    Nothing is posted to the ledger: both documents are already in accounts receivable.
+    Both documents are already in accounts receivable, so nothing is posted, unless
+    they are in a foreign currency and were booked at different rates: the difference
+    is then an exchange gain or loss.
     """
     _require_posted_credit_note(credit_note)
     customer = get_customer(session, credit_note.customer_id)
     applied = credited_amounts(session, [credit_note.id], by_credit_note=True)
     remaining = credit_note.total - applied.get(credit_note.id, ZERO)
-    invoices = check_allocations(session, customer, wanted, remaining)
+    invoices = check_allocations(session, customer, wanted, remaining, credit_note.currency)
+    applied_base = credited_amounts(session, [credit_note.id], by_credit_note=True, base=True)
+    remaining_base = credit_note.base_total - applied_base.get(credit_note.id, ZERO)
+    places = tenant_money_places(session, actor.tenant_id)
+    applied_on = max(on, credit_note.invoice_date)
+    label = invoice_label(credit_note)
     existing = {
         allocation.invoice_id: allocation
         for allocation in session.scalars(
             select(CreditAllocation).where(CreditAllocation.credit_note_id == credit_note.id)
         )
     }
+    differences: list[tuple[Invoice, Decimal]] = []
     for invoice_id, amount in wanted.items():
+        invoice = invoices[invoice_id]
+        settled = settle_base(session, invoice, amount, places)
+        used = exchange.share(amount, remaining, remaining_base, credit_note.exchange_rate, places)
+        remaining, remaining_base = remaining - amount, remaining_base - used
+        differences.append((invoice, used - settled))
         if invoice_id in existing:
             existing[invoice_id].amount += amount
+            existing[invoice_id].base_amount += settled
+            existing[invoice_id].credit_base_amount += used
         else:
             session.add(
                 CreditAllocation(
                     credit_note_id=credit_note.id,
                     invoice_id=invoice_id,
                     amount=amount,
-                    allocated_on=max(on, credit_note.invoice_date),
+                    base_amount=settled,
+                    credit_base_amount=used,
+                    allocated_on=applied_on,
                 )
             )
     session.flush()
+    for invoice, difference in differences:
+        if difference and invoice.receivable_account_id is not None:
+            exchange.post_difference(
+                session,
+                actor,
+                on=applied_on,
+                control_account_id=invoice.receivable_account_id,
+                control_debit=difference,
+                description=f"Exchange difference: credit note {label} applied to invoice "
+                f"{invoice_label(invoice)}",
+                source_type=SOURCE_TYPE,
+                source_id=credit_note.id,
+            )
     audit(
         session,
         actor,
@@ -519,8 +605,23 @@ def unapply_credit(session: Session, actor: Actor, credit_note: Invoice, invoice
             "amount": f"{allocation.amount:.4f}",
         },
     )
+    # An exchange difference posted when the credit was applied is taken back.
+    difference = allocation.credit_base_amount - allocation.base_amount
+    invoice = get_invoice(session, invoice_id)
     session.delete(allocation)
     session.flush()
+    if difference and invoice.receivable_account_id is not None:
+        exchange.post_difference(
+            session,
+            actor,
+            on=utcnow_seconds().date(),
+            control_account_id=invoice.receivable_account_id,
+            control_debit=-difference,
+            description=f"Exchange difference undone: credit note {invoice_label(credit_note)} "
+            f"taken off invoice {invoice_label(invoice)}",
+            source_type=SOURCE_TYPE,
+            source_id=credit_note.id,
+        )
 
 
 # --- Reading -------------------------------------------------------------------------
@@ -544,6 +645,9 @@ def _summary_fields(invoice: Invoice, customer_name: str, paid: Decimal, credite
         "subtotal": invoice.subtotal,
         "tax_total": invoice.tax_total,
         "total": invoice.total,
+        "currency": invoice.currency,
+        "exchange_rate": invoice.exchange_rate,
+        "base_total": invoice.base_total,
         "amount_paid": paid,
         "amount_credited": credited,
         "balance": open_amount if invoice.status is InvoiceStatus.POSTED else ZERO,
@@ -764,7 +868,7 @@ def prepare_email(
         )
     company = active_company(session)
     organisation = company.legal_name or company.name
-    currency = company.base_currency
+    currency = invoice.currency or company.base_currency
     filename, content = render_pdf(session, actor, invoice)
     label = invoice_label(invoice)
     paragraphs = [f"Hello {customer.name},"]

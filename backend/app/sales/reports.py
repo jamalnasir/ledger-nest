@@ -44,9 +44,9 @@ def unapplied_credit(session: Session, as_of: date) -> dict[int, Decimal]:
     def add(customer_id: int, amount: Decimal) -> None:
         credit[customer_id] = credit.get(customer_id, ZERO) + amount
 
-    applied = credited_amounts(session, as_of=as_of, by_credit_note=True)
+    applied = credited_amounts(session, as_of=as_of, by_credit_note=True, base=True)
     credit_notes = session.execute(
-        select(Invoice.id, Invoice.customer_id, Invoice.total).where(
+        select(Invoice.id, Invoice.customer_id, Invoice.base_total).where(
             Invoice.kind == InvoiceKind.CREDIT_NOTE,
             Invoice.status == InvoiceStatus.POSTED,
             Invoice.invoice_date <= as_of,
@@ -57,13 +57,13 @@ def unapplied_credit(session: Session, as_of: date) -> dict[int, Decimal]:
 
     allocated = dict(
         session.execute(
-            select(PaymentAllocation.payment_id, func.sum(PaymentAllocation.amount))
+            select(PaymentAllocation.payment_id, func.sum(PaymentAllocation.payment_base_amount))
             .where(PaymentAllocation.allocated_on <= as_of)
             .group_by(PaymentAllocation.payment_id)
         ).all()
     )
     payments = session.execute(
-        select(CustomerPayment.id, CustomerPayment.customer_id, CustomerPayment.amount).where(
+        select(CustomerPayment.id, CustomerPayment.customer_id, CustomerPayment.base_amount).where(
             CustomerPayment.status == PaymentStatus.POSTED, CustomerPayment.payment_date <= as_of
         )
     )
@@ -81,18 +81,19 @@ def aged_receivables(session: Session, as_of: date) -> AgedReceivablesOut:
     a later void changes the report for earlier dates too.
     """
     invoices = session.execute(
-        select(Invoice.id, Invoice.customer_id, Invoice.due_date, Invoice.total).where(
+        select(Invoice.id, Invoice.customer_id, Invoice.due_date, Invoice.base_total).where(
             Invoice.kind == InvoiceKind.INVOICE,
             Invoice.status == InvoiceStatus.POSTED,
             Invoice.invoice_date <= as_of,
         )
     ).all()
-    paid = paid_amounts(session, as_of=as_of)
-    credited = credited_amounts(session, as_of=as_of)
+    # In the company's currency, so documents in several currencies add up.
+    paid = paid_amounts(session, as_of=as_of, base=True)
+    credited = credited_amounts(session, as_of=as_of, base=True)
 
     by_customer: dict[int, dict[str, Decimal]] = {}
     for invoice in invoices:
-        owed = invoice.total - paid.get(invoice.id, ZERO) - credited.get(invoice.id, ZERO)
+        owed = invoice.base_total - paid.get(invoice.id, ZERO) - credited.get(invoice.id, ZERO)
         if owed <= 0:
             continue
         amounts = by_customer.setdefault(invoice.customer_id, dict.fromkeys(BUCKETS, ZERO))

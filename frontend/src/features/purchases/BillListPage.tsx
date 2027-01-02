@@ -53,7 +53,8 @@ export function BillListPage() {
     placeholderData: keepPreviousData,
   })
   const pages = Math.ceil((bills.data?.total ?? 0) / PAGE_SIZE)
-  const money = (value: string) => formatMoney(value, organisation.base_currency)
+  const money = (value: string, currency: string | null) =>
+    formatMoney(value, currency ?? organisation.base_currency)
 
   return (
     <>
@@ -143,9 +144,9 @@ export function BillListPage() {
                     <Table.Td>{bill.vendor_name}</Table.Td>
                     <Table.Td>{formatDate(bill.bill_date)}</Table.Td>
                     {kind === 'bill' && <Table.Td>{formatDate(bill.due_date)}</Table.Td>}
-                    <Table.Td ta="right">{money(bill.total)}</Table.Td>
+                    <Table.Td ta="right">{money(bill.total, bill.currency)}</Table.Td>
                     <Table.Td ta="right">
-                      {bill.status === 'posted' ? money(bill.balance) : ''}
+                      {bill.status === 'posted' ? money(bill.balance, bill.currency) : ''}
                     </Table.Td>
                     <Table.Td>
                       <Badge color={state.color} variant="light">

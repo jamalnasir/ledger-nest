@@ -4,7 +4,7 @@ from typing import Annotated, Self
 
 from pydantic import BaseModel, EmailStr, Field, StringConstraints, model_validator
 
-from app.ledger.schemas import Amount, MoneyOut, Name
+from app.ledger.schemas import Amount, MoneyOut, Name, RateOut
 from app.purchases.models import BillKind, BillStatus, PaymentStatus
 
 Reference = Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)]
@@ -83,6 +83,10 @@ class BillIn(BaseModel):
     department_id: int | None = None
     # The unit prices already contain the tax.
     prices_include_tax: bool = False
+    # For a document in another currency than the company's: the currency of every amount
+    # on it, and what one unit of it is worth in the company's currency.
+    currency: Annotated[str, StringConstraints(pattern=r"^[A-Z]{3}$")] | None = None
+    exchange_rate: Annotated[Decimal, Field(gt=0, max_digits=18, decimal_places=8)] | None = None
     lines: list[BillLineIn] = Field(min_length=1, max_length=200)
 
     @model_validator(mode="after")
@@ -138,6 +142,11 @@ class BillSummaryOut(BaseModel):
     subtotal: MoneyOut
     tax_total: MoneyOut
     total: MoneyOut
+    # None: the company's own currency. Otherwise every amount here is in this currency.
+    currency: str | None = None
+    exchange_rate: RateOut | None = None
+    # The total in the company's currency.
+    base_total: MoneyOut = Decimal(0)
     amount_paid: MoneyOut
     # For a bill: vendor credits applied to it. For a vendor credit: how much of it has
     # been applied to bills.
@@ -196,6 +205,10 @@ class PaymentIn(BaseModel):
     vendor_id: int
     payment_date: date
     amount: PositiveAmount
+    # For a document in another currency than the company's: the currency of every amount
+    # on it, and what one unit of it is worth in the company's currency.
+    currency: Annotated[str, StringConstraints(pattern=r"^[A-Z]{3}$")] | None = None
+    exchange_rate: Annotated[Decimal, Field(gt=0, max_digits=18, decimal_places=8)] | None = None
     # The bank or cash account the money came out of.
     payment_account_id: int
     reference: Reference | None = None
@@ -240,6 +253,9 @@ class PaymentSummaryOut(BaseModel):
     vendor_name: str
     payment_date: date
     amount: MoneyOut
+    # None: the company's own currency. Otherwise every amount here is in this currency.
+    currency: str | None = None
+    exchange_rate: RateOut | None = None
     # The part not put against any bill: credit with the vendor.
     unallocated: MoneyOut
     reference: str | None

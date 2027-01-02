@@ -4,10 +4,12 @@ Alembic and the tests import this module. Add new model modules here.
 """
 
 from app.ai import models as ai_models
+from app.assets import models as assets_models
 from app.audit import models as audit_models
 from app.auth import models as auth_models
 from app.banking import models as banking_models
 from app.core.db import Base
+from app.currency import models as currency_models
 from app.inventory import models as inventory_models
 from app.items import models as items_models
 from app.ledger import models as ledger_models
@@ -19,9 +21,11 @@ from app.tenancy import models as tenancy_models
 __all__ = [
     "Base",
     "ai_models",
+    "assets_models",
     "audit_models",
     "auth_models",
     "banking_models",
+    "currency_models",
     "inventory_models",
     "items_models",
     "ledger_models",

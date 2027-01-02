@@ -156,6 +156,7 @@ def post_purchase(
     rates: dict[int, "TaxRate"],
     label: str,
     places: int,
+    base_places: int | None = None,
 ) -> list[Posting]:
     """Puts what a bill buys into stock, or takes out what a vendor credit sends back.
 
@@ -175,6 +176,9 @@ def post_purchase(
             continue
         item = items[line.item_id]
         worth = purchase_cost(line, rates, places)
+        if bill.exchange_rate is not None:
+            # Stock is valued in the company's currency, at the bill's rate.
+            worth = round_money(worth * bill.exchange_rate, base_places or places)
         if not returned:
             stock.receive(
                 session,

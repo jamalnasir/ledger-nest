@@ -57,7 +57,7 @@ def invoice_ubl(
     rates: dict[int, TaxRate],
     number: str,
 ) -> bytes:
-    currency = company.base_currency
+    currency = invoice.currency or company.base_currency
     places = money_places(currency)
     is_invoice = invoice.kind is InvoiceKind.INVOICE
     root_name, root_ns = _ROOTS[invoice.kind]

@@ -69,11 +69,11 @@ export function PaymentListPage() {
                   <Table.Td>{formatDate(payment.payment_date)}</Table.Td>
                   <Table.Td>{payment.reference}</Table.Td>
                   <Table.Td ta="right">
-                    {formatMoney(payment.amount, organisation.base_currency)}
+                    {formatMoney(payment.amount, payment.currency ?? organisation.base_currency)}
                   </Table.Td>
                   <Table.Td ta="right">
                     {Number(payment.unallocated) > 0
-                      ? formatMoney(payment.unallocated, organisation.base_currency)
+                      ? formatMoney(payment.unallocated, payment.currency ?? organisation.base_currency)
                       : ''}
                   </Table.Td>
                   <Table.Td>

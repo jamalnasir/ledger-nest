@@ -43,6 +43,9 @@ SOURCE_LABELS = {
     "vendor_payment": "a vendor payment",
     "expense": "an expense",
     "stock_adjustment": "a stock adjustment",
+    "depreciation": "a depreciation run",
+    "revaluation": "a currency revaluation",
+    "asset_disposal": "the disposal of an asset",
     "opening_balance": "the opening balances",
 }
 

@@ -25,6 +25,8 @@ export const navigation: NavigationItem[] = [
       { path: '/ledger/periods', label: 'Periods' },
       { path: '/ledger/dimensions', label: 'Branches and departments' },
       { path: '/ledger/opening-balances', label: 'Opening balances' },
+      { path: '/ledger/assets', label: 'Fixed assets' },
+      { path: '/ledger/revaluation', label: 'Currency revaluation' },
     ],
   },
   {

@@ -79,6 +79,12 @@ export interface InvoiceSummary {
   subtotal: string
   tax_total: string
   total: string
+  /** `null`: the company's own currency. Otherwise every amount here is in this one. */
+  currency: string | null
+  /** What one unit of that currency was worth in the company's. */
+  exchange_rate: string | null
+  /** The total in the company's currency. */
+  base_total: string
   amount_paid: string
   /** On an invoice: credit notes applied to it. On a credit note: how much is applied. */
   amount_credited: string
@@ -129,6 +135,10 @@ export interface PaymentSummary {
   customer_name: string
   payment_date: string
   amount: string
+  /** `null`: the company's own currency. Otherwise every amount here is in this one. */
+  currency: string | null
+  /** What one unit of that currency was worth in the company's. */
+  exchange_rate: string | null
   /** The part not put against any invoice: credit on the customer's account. */
   unallocated: string
   reference: string | null
