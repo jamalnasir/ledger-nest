@@ -3,6 +3,7 @@ import { Outlet, useLocation, useNavigate } from 'react-router'
 
 const TABS = [
   { value: '/sales', label: 'Invoices' },
+  { value: '/sales/quotations', label: 'Quotations' },
   { value: '/sales/customers', label: 'Customers' },
   { value: '/sales/payments', label: 'Payments received' },
   { value: '/sales/settings', label: 'Tax rates and settings' },

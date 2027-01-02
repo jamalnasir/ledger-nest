@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.db import utcnow_seconds
 from app.core.mail import Attachment, Email
+from app.items.service import check_items
 from app.ledger import journals, numbering
 from app.ledger.approvals import check_second_person
 from app.ledger.common import Actor, audit
@@ -188,6 +189,7 @@ def _build_lines(
         r.id: r for r in session.scalars(select(TaxRate).where(TaxRate.id.in_(rate_ids))).unique()
     }
 
+    check_items(session, {line.item_id for line in lines})
     built = []
     for number, line in enumerate(lines, start=1):
         account = accounts.get(line.account_id)
@@ -219,6 +221,7 @@ def _build_lines(
                 unit_price=line.unit_price,
                 account_id=account.id,
                 tax_rate_id=None if rate is None else rate.id,
+                item_id=line.item_id,
                 tax_percent=taxed.percent,
                 amount=taxed.amount,
                 tax_amount=taxed.tax_amount,
@@ -614,6 +617,7 @@ def to_invoice_out(session: Session, invoice: Invoice) -> InvoiceOut:
                 unit_price=line.unit_price,
                 account_id=line.account_id,
                 tax_rate_id=line.tax_rate_id,
+                item_id=line.item_id,
                 tax_percent=line.tax_percent,
                 amount=line.amount,
                 tax_amount=line.tax_amount,

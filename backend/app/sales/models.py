@@ -245,6 +245,9 @@ class InvoiceLine(IdMixin, CompanyScoped, Base):
             ["tax_rates.tenant_id", "tax_rates.id"],
             ondelete="RESTRICT",
         ),
+        ForeignKeyConstraint(
+            ["tenant_id", "item_id"], ["items.tenant_id", "items.id"], ondelete="RESTRICT"
+        ),
     )
 
     invoice_id: Mapped[int] = mapped_column(BigId)
@@ -255,6 +258,8 @@ class InvoiceLine(IdMixin, CompanyScoped, Base):
     # The income account the line is credited to.
     account_id: Mapped[int] = mapped_column(BigId)
     tax_rate_id: Mapped[int | None] = mapped_column(BigId)
+    # The product or service the line was filled in from, if any.
+    item_id: Mapped[int | None] = mapped_column(BigId)
     # The percentage at the time the line was saved; a later change of the rate leaves it.
     tax_percent: Mapped[Decimal] = mapped_column(Numeric(7, 4), default=Decimal(0))
     amount: Mapped[Money]
@@ -370,3 +375,91 @@ class CreditAllocation(IdMixin, CompanyScoped, Base):
     invoice_id: Mapped[int] = mapped_column(BigId)
     amount: Mapped[Money]
     allocated_on: Mapped[date] = mapped_column(Date)
+
+
+class QuotationStatus(enum.StrEnum):
+    DRAFT = "draft"
+    SENT = "sent"  # numbered and with the customer; waiting for an answer
+    ACCEPTED = "accepted"
+    DECLINED = "declined"
+
+
+class Quotation(IdMixin, CompanyScoped, Base):
+    """A price offered to a customer. It posts nothing to the ledger.
+
+    A draft can be edited and deleted. Sending gives it the next number. Once the
+    customer agrees it is turned into a draft invoice with the same lines.
+    """
+
+    __tablename__ = "quotations"
+    __table_args__ = company_table_args(
+        UniqueConstraint("tenant_id", "company_id", "number"),
+        ForeignKeyConstraint(
+            ["tenant_id", "customer_id"],
+            ["customers.tenant_id", "customers.id"],
+            ondelete="RESTRICT",
+        ),
+        Index("ix_quotations_tenant_id_customer_id", "tenant_id", "customer_id"),
+    )
+
+    customer_id: Mapped[int] = mapped_column(BigId)
+    number: Mapped[int | None] = mapped_column(BigId)
+    status: Mapped[QuotationStatus] = mapped_column(
+        str_enum(QuotationStatus), default=QuotationStatus.DRAFT
+    )
+    quotation_date: Mapped[date] = mapped_column(Date)
+    # The last day the prices hold.
+    valid_until: Mapped[date | None] = mapped_column(Date)
+    reference: Mapped[str | None] = mapped_column(String(100))
+    notes: Mapped[str | None] = mapped_column(String(1000))
+    prices_include_tax: Mapped[bool] = mapped_column(default=False)
+    subtotal: Mapped[Money] = mapped_column(default=Decimal(0))
+    tax_total: Mapped[Money] = mapped_column(default=Decimal(0))
+    total: Mapped[Money] = mapped_column(default=Decimal(0))
+    # The invoice made from this quotation. Not a foreign key: a draft invoice can be
+    # deleted, and the quotation is then open again.
+    invoice_id: Mapped[int | None] = mapped_column(BigId)
+    created_by_id: Mapped[int | None] = mapped_column(BigId, ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow_seconds)
+    sent_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+
+    lines: Mapped[list["QuotationLine"]] = relationship(
+        primaryjoin="QuotationLine.quotation_id == Quotation.id",
+        foreign_keys="QuotationLine.quotation_id",
+        order_by="QuotationLine.line_no",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
+class QuotationLine(IdMixin, CompanyScoped, Base):
+    __tablename__ = "quotation_lines"
+    __table_args__ = company_table_args(
+        UniqueConstraint("tenant_id", "quotation_id", "line_no"),
+        ForeignKeyConstraint(
+            ["tenant_id", "quotation_id"],
+            ["quotations.tenant_id", "quotations.id"],
+            ondelete="CASCADE",
+        ),
+        _account_key("account_id"),
+        ForeignKeyConstraint(
+            ["tenant_id", "tax_rate_id"],
+            ["tax_rates.tenant_id", "tax_rates.id"],
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "item_id"], ["items.tenant_id", "items.id"], ondelete="RESTRICT"
+        ),
+    )
+
+    quotation_id: Mapped[int] = mapped_column(BigId)
+    line_no: Mapped[int]
+    description: Mapped[str] = mapped_column(String(255))
+    quantity: Mapped[Decimal] = mapped_column(Numeric(19, 4))
+    unit_price: Mapped[Money]
+    account_id: Mapped[int] = mapped_column(BigId)
+    tax_rate_id: Mapped[int | None] = mapped_column(BigId)
+    item_id: Mapped[int | None] = mapped_column(BigId)
+    tax_percent: Mapped[Decimal] = mapped_column(Numeric(7, 4), default=Decimal(0))
+    amount: Mapped[Money]
+    tax_amount: Mapped[Money] = mapped_column(default=Decimal(0))

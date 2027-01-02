@@ -34,6 +34,7 @@ export const navigation: NavigationItem[] = [
     summary: 'Customers, invoices and payments received.',
     children: [
       { path: '/sales', label: 'Invoices' },
+      { path: '/sales/quotations', label: 'Quotations' },
       { path: '/sales/customers', label: 'Customers' },
       { path: '/sales/payments', label: 'Payments received' },
       { path: '/sales/settings', label: 'Tax rates and settings' },
@@ -47,10 +48,16 @@ export const navigation: NavigationItem[] = [
     children: [
       { path: '/purchases', label: 'Bills' },
       { path: '/purchases/orders', label: 'Purchase orders' },
+      { path: '/purchases/expenses', label: 'Expenses' },
       { path: '/purchases/vendors', label: 'Vendors' },
       { path: '/purchases/payments', label: 'Payments made' },
       { path: '/purchases/settings', label: 'Settings' },
     ],
+  },
+  {
+    path: '/items',
+    label: 'Products and services',
+    summary: 'What you sell and buy, with prices, accounts and tax.',
   },
   {
     path: '/banking',
@@ -71,6 +78,7 @@ export const navigation: NavigationItem[] = [
       { path: '/reports/aged-receivables', label: 'Aged receivables' },
       { path: '/reports/aged-payables', label: 'Aged payables' },
       { path: '/reports/tax', label: 'Tax report' },
+      { path: '/reports/items', label: 'Sales by item' },
     ],
   },
 ]

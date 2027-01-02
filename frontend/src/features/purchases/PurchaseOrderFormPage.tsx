@@ -28,6 +28,7 @@ import { todayIso } from '../../utils/dates.ts'
 import { currencyPlaces, fromUnits, isAmount, multiplyUnits, toUnits } from '../../utils/decimal.ts'
 import { formatMoney } from '../../utils/money.ts'
 import { useOrganisation } from '../auth/auth-context.ts'
+import { itemOptions, lineFromItem, useItems } from '../items/items-api.ts'
 import { postableAccounts, useAccounts } from '../ledger/ledger-api.ts'
 import { percentLabel, useTaxRates } from '../sales/sales-api.ts'
 import { usePurchasesKey, useRefreshPurchases, useVendors } from './purchases-api.ts'
@@ -44,6 +45,7 @@ const lineSchema = z.object({
     .refine((value) => isAmount(value), 'Use a price like 1250.00'),
   account_id: z.string().min(1, 'Choose an account'),
   tax_rate_id: z.string(),
+  item_id: z.string(),
 })
 
 const schema = z
@@ -123,7 +125,16 @@ function OrderForm({ accounts, vendors, taxRates, order }: FormProps) {
     ...postable.filter((a) => a.type === 'expense'),
     ...postable.filter((a) => a.type === 'asset'),
   ]
-  const blankLine = { description: '', quantity: '1', unit_price: '', account_id: '', tax_rate_id: '' }
+  const blankLine = {
+    description: '',
+    quantity: '1',
+    unit_price: '',
+    account_id: '',
+    tax_rate_id: '',
+    item_id: '',
+  }
+  // The item column appears only for a company that has items.
+  const items = useItems().data ?? []
   const shown = (value: string) => fromUnits(toUnits(value))
 
   const form = useForm<FormValues>({
@@ -141,6 +152,7 @@ function OrderForm({ accounts, vendors, taxRates, order }: FormProps) {
             unit_price: shown(line.unit_price),
             account_id: String(line.account_id),
             tax_rate_id: line.tax_rate_id === null ? '' : String(line.tax_rate_id),
+            item_id: line.item_id === null ? '' : String(line.item_id),
           })),
         }
       : {
@@ -178,6 +190,7 @@ function OrderForm({ accounts, vendors, taxRates, order }: FormProps) {
           unit_price: line.unit_price,
           account_id: Number(line.account_id),
           tax_rate_id: line.tax_rate_id ? Number(line.tax_rate_id) : null,
+          item_id: line.item_id ? Number(line.item_id) : null,
         })),
       }
       return order
@@ -235,6 +248,7 @@ function OrderForm({ accounts, vendors, taxRates, order }: FormProps) {
           <Table verticalSpacing="xs">
             <Table.Thead>
               <Table.Tr>
+                {items.length > 0 && <Table.Th w={150}>Item</Table.Th>}
                 <Table.Th>Description</Table.Th>
                 <Table.Th w={80}>Quantity</Table.Th>
                 <Table.Th w={110}>Unit price</Table.Th>
@@ -249,6 +263,23 @@ function OrderForm({ accounts, vendors, taxRates, order }: FormProps) {
             <Table.Tbody>
               {lines.fields.map((field, index) => (
                 <Table.Tr key={field.id} style={{ verticalAlign: 'top' }}>
+                  {items.length > 0 && (
+                    <Table.Td>
+                      <NativeSelect
+                        aria-label={`Item, line ${index + 1}`}
+                        data={itemOptions(items, watched[index]?.item_id ?? '')}
+                        value={watched[index]?.item_id ?? ''}
+                        onChange={(event) => {
+                          const item = items.find((i) => String(i.id) === event.currentTarget.value)
+                          // Choosing an item fills the line in; it can still be changed.
+                          lines.update(index, {
+                            ...form.getValues(`lines.${index}`),
+                            ...(item ? lineFromItem(item, 'purchases') : { item_id: '' }),
+                          })
+                        }}
+                      />
+                    </Table.Td>
+                  )}
                   <Table.Td>
                     <TextInput
                       aria-label={`Description, line ${index + 1}`}

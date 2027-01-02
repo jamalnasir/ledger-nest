@@ -4,6 +4,7 @@ import { Outlet, useLocation, useNavigate } from 'react-router'
 const TABS = [
   { value: '/purchases', label: 'Bills' },
   { value: '/purchases/orders', label: 'Purchase orders' },
+  { value: '/purchases/expenses', label: 'Expenses' },
   { value: '/purchases/vendors', label: 'Vendors' },
   { value: '/purchases/payments', label: 'Payments made' },
   { value: '/purchases/settings', label: 'Settings' },

@@ -53,6 +53,8 @@ export interface InvoiceLine {
   unit_price: string
   account_id: number
   tax_rate_id: number | null
+  /** The product or service the line was filled in from. */
+  item_id: number | null
   tax_percent: string
   amount: string
   tax_amount: string

@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.db import utcnow_seconds
+from app.items.service import check_items
 from app.ledger import journals, numbering
 from app.ledger.approvals import check_second_person
 from app.ledger.common import Actor, audit
@@ -39,8 +40,7 @@ from app.purchases.schemas import (
 from app.purchases.settings import payable_account
 from app.purchases.vendors import get_vendor
 from app.sales.models import TaxRate
-from app.tax.calc import line_tax, purchase_account, recoverable
-from app.tax.calc import split as split_tax
+from app.tax.calc import line_tax, purchase_postings
 
 SOURCE_TYPE = "bill"
 ZERO = Decimal(0)
@@ -178,6 +178,7 @@ def _build_lines(
         r.id: r for r in session.scalars(select(TaxRate).where(TaxRate.id.in_(rate_ids))).unique()
     }
 
+    check_items(session, {line.item_id for line in lines})
     built = []
     for number, line in enumerate(lines, start=1):
         account = accounts.get(line.account_id)
@@ -209,6 +210,7 @@ def _build_lines(
                 unit_price=line.unit_price,
                 account_id=account.id,
                 tax_rate_id=None if rate is None else rate.id,
+                item_id=line.item_id,
                 tax_percent=taxed.percent,
                 amount=taxed.amount,
                 tax_amount=taxed.tax_amount,
@@ -341,34 +343,7 @@ def post_bill(session: Session, actor: Actor, bill: Bill) -> Bill:
     bill.number = journals.next_number(session, KINDS[bill.kind][0])
     label = bill_label(bill)
 
-    # Tax paid that can be claimed back goes to the tax's account. The rest is a cost, and
-    # is added to the line's own expense or asset. On a reverse-charge line the tax is
-    # also owed: the same amount is posted the other way, to the account of tax collected.
-    amounts: list[tuple[int, str | None, Decimal]] = []
-    tax_by_account: dict[int, Decimal] = {}
-    owed_by_account: dict[int, Decimal] = {}
-    for line in bill.lines:
-        cost = line.amount
-        tax = line.tax_amount + line.reverse_tax_amount
-        if tax and line.tax_rate_id is not None:
-            for part, share in split_tax(rates[line.tax_rate_id], tax, places):
-                claimed = recoverable(part, share, places)
-                cost += share - claimed
-                if claimed:
-                    account_id = purchase_account(part)
-                    tax_by_account[account_id] = tax_by_account.get(account_id, ZERO) + claimed
-                if line.reverse_tax_amount:
-                    owed_by_account[part.account_id] = (
-                        owed_by_account.get(part.account_id, ZERO) + share
-                    )
-        if cost:
-            amounts.append((line.account_id, line.description, cost))
-    amounts += [(account_id, "Tax", amount) for account_id, amount in tax_by_account.items()]
-    # Negative: posted on the other side from the lines.
-    amounts += [
-        (account_id, "Tax owed on a reverse charge", -amount)
-        for account_id, amount in owed_by_account.items()
-    ]
+    amounts = purchase_postings(bill.lines, rates, places)
 
     # The control account (payables) takes the total on one side, the lines the other.
     control_side, line_side = ("credit", "debit")
@@ -650,6 +625,7 @@ def to_bill_out(session: Session, bill: Bill) -> BillOut:
                 unit_price=line.unit_price,
                 account_id=line.account_id,
                 tax_rate_id=line.tax_rate_id,
+                item_id=line.item_id,
                 tax_percent=line.tax_percent,
                 amount=line.amount,
                 tax_amount=line.tax_amount,

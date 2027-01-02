@@ -165,6 +165,9 @@ class BillLine(IdMixin, CompanyScoped, Base):
             ["tax_rates.tenant_id", "tax_rates.id"],
             ondelete="RESTRICT",
         ),
+        ForeignKeyConstraint(
+            ["tenant_id", "item_id"], ["items.tenant_id", "items.id"], ondelete="RESTRICT"
+        ),
     )
 
     bill_id: Mapped[int] = mapped_column(BigId)
@@ -175,6 +178,8 @@ class BillLine(IdMixin, CompanyScoped, Base):
     # The expense or asset account the line is debited to.
     account_id: Mapped[int] = mapped_column(BigId)
     tax_rate_id: Mapped[int | None] = mapped_column(BigId)
+    # The product or service the line was filled in from, if any.
+    item_id: Mapped[int | None] = mapped_column(BigId)
     # The percentage at the time the line was saved; a later change of the rate leaves it.
     tax_percent: Mapped[Decimal] = mapped_column(Numeric(7, 4), default=Decimal(0))
     amount: Mapped[Money]
@@ -355,6 +360,9 @@ class PurchaseOrderLine(IdMixin, CompanyScoped, Base):
             ["tax_rates.tenant_id", "tax_rates.id"],
             ondelete="RESTRICT",
         ),
+        ForeignKeyConstraint(
+            ["tenant_id", "item_id"], ["items.tenant_id", "items.id"], ondelete="RESTRICT"
+        ),
     )
 
     order_id: Mapped[int] = mapped_column(BigId)
@@ -364,6 +372,109 @@ class PurchaseOrderLine(IdMixin, CompanyScoped, Base):
     unit_price: Mapped[Money]
     account_id: Mapped[int] = mapped_column(BigId)
     tax_rate_id: Mapped[int | None] = mapped_column(BigId)
+    # The product or service the line was filled in from, if any.
+    item_id: Mapped[int | None] = mapped_column(BigId)
     tax_percent: Mapped[Decimal] = mapped_column(Numeric(7, 4), default=Decimal(0))
     amount: Mapped[Money]
     tax_amount: Mapped[Money] = mapped_column(default=Decimal(0))
+
+
+class ExpenseStatus(enum.StrEnum):
+    POSTED = "posted"
+    VOID = "void"
+
+
+class Expense(IdMixin, CompanyScoped, Base):
+    """Something paid for on the spot, from a bank, cash or card account: a taxi, a
+    subscription, a lunch. There is no bill to wait for and nothing stays owed, so it is
+    posted as it is recorded. Voiding it reverses its journal entry.
+    """
+
+    __tablename__ = "expenses"
+    __table_args__ = company_table_args(
+        UniqueConstraint("tenant_id", "company_id", "number"),
+        UniqueConstraint("tenant_id", "company_id", "idempotency_key"),
+        ForeignKeyConstraint(
+            ["tenant_id", "vendor_id"], ["vendors.tenant_id", "vendors.id"], ondelete="RESTRICT"
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "journal_entry_id"],
+            ["journal_entries.tenant_id", "journal_entries.id"],
+            ondelete="RESTRICT",
+        ),
+        _account_key("paid_from_account_id"),
+        ForeignKeyConstraint(
+            ["tenant_id", "branch_id"], ["branches.tenant_id", "branches.id"], ondelete="RESTRICT"
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "department_id"],
+            ["departments.tenant_id", "departments.id"],
+            ondelete="RESTRICT",
+        ),
+        Index("ix_expenses_tenant_id_expense_date", "tenant_id", "expense_date"),
+    )
+
+    number: Mapped[int] = mapped_column(BigId)
+    status: Mapped[ExpenseStatus] = mapped_column(
+        str_enum(ExpenseStatus), default=ExpenseStatus.POSTED
+    )
+    expense_date: Mapped[date] = mapped_column(Date)
+    # The bank, cash or card account the money came out of.
+    paid_from_account_id: Mapped[int] = mapped_column(BigId)
+    # Who was paid: a vendor on file, or just a name.
+    vendor_id: Mapped[int | None] = mapped_column(BigId)
+    payee: Mapped[str | None] = mapped_column(String(200))
+    reference: Mapped[str | None] = mapped_column(String(100))
+    notes: Mapped[str | None] = mapped_column(String(1000))
+    branch_id: Mapped[int | None] = mapped_column(BigId)
+    department_id: Mapped[int | None] = mapped_column(BigId)
+    # Receipts usually show what was paid, tax and all.
+    prices_include_tax: Mapped[bool] = mapped_column(default=True)
+    subtotal: Mapped[Money] = mapped_column(default=Decimal(0))
+    tax_total: Mapped[Money] = mapped_column(default=Decimal(0))
+    reverse_tax_total: Mapped[Money] = mapped_column(default=Decimal(0))
+    total: Mapped[Money] = mapped_column(default=Decimal(0))
+    journal_entry_id: Mapped[int | None] = mapped_column(BigId)
+    # A client-chosen key: sending the same request twice records one expense, not two.
+    idempotency_key: Mapped[str | None] = mapped_column(String(100))
+    idempotency_hash: Mapped[str | None] = mapped_column(String(64))
+    created_by_id: Mapped[int | None] = mapped_column(BigId, ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow_seconds)
+    voided_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+
+    lines: Mapped[list["ExpenseLine"]] = relationship(
+        primaryjoin="ExpenseLine.expense_id == Expense.id",
+        foreign_keys="ExpenseLine.expense_id",
+        order_by="ExpenseLine.line_no",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
+class ExpenseLine(IdMixin, CompanyScoped, Base):
+    """One thing paid for. `amount` is without tax, whichever way it was typed."""
+
+    __tablename__ = "expense_lines"
+    __table_args__ = company_table_args(
+        UniqueConstraint("tenant_id", "expense_id", "line_no"),
+        ForeignKeyConstraint(
+            ["tenant_id", "expense_id"], ["expenses.tenant_id", "expenses.id"], ondelete="CASCADE"
+        ),
+        _account_key("account_id"),
+        ForeignKeyConstraint(
+            ["tenant_id", "tax_rate_id"],
+            ["tax_rates.tenant_id", "tax_rates.id"],
+            ondelete="RESTRICT",
+        ),
+    )
+
+    expense_id: Mapped[int] = mapped_column(BigId)
+    line_no: Mapped[int]
+    description: Mapped[str] = mapped_column(String(255))
+    # The expense or asset account the line is debited to.
+    account_id: Mapped[int] = mapped_column(BigId)
+    tax_rate_id: Mapped[int | None] = mapped_column(BigId)
+    tax_percent: Mapped[Decimal] = mapped_column(Numeric(7, 4), default=Decimal(0))
+    amount: Mapped[Money]
+    tax_amount: Mapped[Money] = mapped_column(default=Decimal(0))
+    reverse_tax_amount: Mapped[Money] = mapped_column(default=Decimal(0))

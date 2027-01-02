@@ -65,6 +65,8 @@ class BillLineIn(BaseModel):
     unit_price: Amount
     account_id: int
     tax_rate_id: int | None = None
+    # The product or service the line was filled in from.
+    item_id: int | None = None
 
 
 class BillIn(BaseModel):
@@ -108,6 +110,7 @@ class BillLineOut(BaseModel):
     unit_price: MoneyOut
     account_id: int
     tax_rate_id: int | None
+    item_id: int | None = None
     tax_percent: MoneyOut
     amount: MoneyOut
     tax_amount: MoneyOut

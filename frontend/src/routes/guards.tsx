@@ -2,7 +2,7 @@ import { Center, Loader } from '@mantine/core'
 import type { ReactNode } from 'react'
 import { Navigate, Outlet, useLocation } from 'react-router'
 
-import { type Role, roleAtLeast } from '../api/types.ts'
+import { can, type Level, type Module, type Role, roleAtLeast } from '../api/types.ts'
 import { ComingSoon } from '../components/ComingSoon.tsx'
 import { useAuth } from '../features/auth/auth-context.ts'
 
@@ -33,6 +33,33 @@ export function SignedOutOnly() {
     return <Navigate to={from ?? '/'} replace />
   }
   return <Outlet />
+}
+
+/**
+ * Hides a page from a member whose level in `module` is below `level`. Used for the
+ * pages of a module, so that a role of the organisation's own counts. The API enforces
+ * the same rule.
+ */
+export function RequireLevel({
+  module,
+  level,
+  children,
+}: {
+  module: Module
+  level: Level
+  children: ReactNode
+}) {
+  const { organisation } = useAuth()
+  if (!organisation || !can(organisation, module, level)) {
+    return (
+      <ComingSoon
+        title="Not available"
+        summary="Your role does not let you do this here. An admin can change what your role may do."
+        note=""
+      />
+    )
+  }
+  return children
 }
 
 /** Hides a page from roles below `minimum`. The API enforces the same rule. */

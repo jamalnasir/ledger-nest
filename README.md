@@ -44,8 +44,12 @@ and run with Docker Compose.
   - year-end closing, which moves the year's profit or loss to retained earnings and can
     be undone by reopening the year
   - opening balances for a company that moves from another system
+- Products and services: a catalogue with the usual price, account and tax of each item
+  for sales and for purchases. Choosing an item fills a line in. A report shows what was
+  sold and bought of each. Stock is not counted.
 - Sales and receivables:
   - customers with payment terms, and tax rates
+  - quotations: drafted, sent, accepted or declined, as PDF, and turned into an invoice
   - invoices and credit notes: drafts, posting, and voiding; posting numbers the document
     and posts its journal entry (receivables, income and tax)
   - payments received against one or more invoices; what is not applied stays on the
@@ -58,6 +62,8 @@ and run with Docker Compose.
   - bills and vendor credits: drafts, posting, and voiding
   - a vendor's invoice number can be posted only once, so a bill is not entered twice
   - payments made against bills, and prepayments
+  - expenses paid on the spot from a bank, cash or card account, posted as they are
+    recorded, with tax taken out of the amount on the receipt
   - aged payables as of any date
 - Tax, for any country: VAT, GST, sales tax or another tax are all set up as rates
   - kinds of rate: standard, zero-rated, exempt, out of scope, reverse charge
@@ -129,10 +135,11 @@ stack sends email to Mailpit, at <http://localhost:8025>.
 | `backend/app/audit` | Append-only audit log |
 | `backend/app/demo.py` | Demo accounts, controlled by `DEMO_MODE` |
 | `backend/app/ledger` | General ledger: accounts, periods, journal entries, statements, branches and departments, document numbers, opening balances |
-| `backend/app/sales` | Customers, tax rates, invoices, payments received, aged receivables |
-| `backend/app/purchases` | Vendors, purchase orders, bills, payments made, aged payables |
+| `backend/app/sales` | Customers, tax rates, quotations, invoices, payments received, aged receivables |
+| `backend/app/purchases` | Vendors, purchase orders, bills, expenses, payments made, aged payables |
 | `backend/app/banking` | Bank accounts, statement import, matching, reconciliation |
 | `backend/app/reports` | Cash flow statement and the dashboard |
+| `backend/app/items` | Products and services, and the report of what was sold and bought |
 | `backend/app/tax` | Tax calculation, country presets, tax report, electronic invoices |
 | `backend/alembic` | Database migrations |
 | `frontend/src` | React app: `api`, `components`, `features`, `i18n`, `routes`, `utils` |
@@ -187,6 +194,8 @@ Done:
 8. Tax for any country: kinds of rate, groups, tax-inclusive prices, reverse charge,
    country presets, tax report, electronic invoices
 
+9. Everyday transactions: products and services, quotations, expenses
+
 Not built yet:
 
 - Invoices and bills in a foreign currency, exchange gains and losses, revaluation
@@ -194,7 +203,8 @@ Not built yet:
 - Vendor statements, and sending purchase orders by email
 - Goods received against a purchase order, and part-billing an order
 - Bank feeds, and matching one statement line to several entries
-- Inventory, fixed asset registers, budgets, recurring documents
+- Stock on hand for products, fixed asset registers, budgets, recurring documents
+- Sending quotations by email, and attaching receipts to expenses
 - Tax returns in each country's own layout, and filing them; sending electronic invoices
   through a network such as Peppol; national rules on top of EN 16931
 - Withholding tax, and tax worked out on cash received rather than on invoices

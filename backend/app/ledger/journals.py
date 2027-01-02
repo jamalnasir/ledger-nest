@@ -41,6 +41,7 @@ SOURCE_LABELS = {
     "customer_payment": "a customer payment",
     "bill": "a bill",
     "vendor_payment": "a vendor payment",
+    "expense": "an expense",
     "opening_balance": "the opening balances",
 }
 

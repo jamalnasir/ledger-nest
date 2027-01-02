@@ -16,11 +16,13 @@ from app.tenancy.models import Company
 SEQUENCES: dict[str, tuple[str, str]] = {
     "invoice": ("Invoices", "INV"),
     "credit_note": ("Credit notes", "CN"),
+    "quotation": ("Quotations", "QUO"),
     "customer_payment": ("Payments received", "PAY"),
     "bill": ("Bills", "BILL"),
     "vendor_credit": ("Vendor credits", "VC"),
     "vendor_payment": ("Payments made", "VPAY"),
     "purchase_order": ("Purchase orders", "PO"),
+    "expense": ("Expenses", "EXP"),
 }
 DEFAULT_PADDING = 4
 

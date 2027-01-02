@@ -4,8 +4,10 @@ Nothing here knows about a country: a rate has a percentage, a kind, accounts, a
 recoverable share and perhaps components. Countries differ only in the rates they use.
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from decimal import Decimal
+from typing import Protocol
 
 from app.ledger.documents import round_money
 from app.sales.models import TaxKind, TaxRate
@@ -75,3 +77,51 @@ def recoverable(rate: TaxRate, tax: Decimal, places: int) -> Decimal:
 
 def purchase_account(rate: TaxRate) -> int:
     return rate.purchase_account_id or rate.account_id
+
+
+class PurchaseLine(Protocol):
+    """What a bill line and an expense line share."""
+
+    account_id: int
+    description: str
+    tax_rate_id: int | None
+    amount: Decimal
+    tax_amount: Decimal
+    reverse_tax_amount: Decimal
+
+
+def purchase_postings(
+    lines: Iterable[PurchaseLine], rates: dict[int, TaxRate], places: int
+) -> list[tuple[int, str | None, Decimal]]:
+    """What a purchase posts besides its total: (account, description, amount) rows.
+
+    Tax that can be claimed back goes to the tax's account. The rest is a cost, and is
+    added to the line's own expense or asset. On a reverse-charge line the tax is also
+    owed: the same amount comes back negative, for the account of tax collected, and is
+    posted on the other side from the lines.
+    """
+    amounts: list[tuple[int, str | None, Decimal]] = []
+    tax_by_account: dict[int, Decimal] = {}
+    owed_by_account: dict[int, Decimal] = {}
+    for line in lines:
+        cost = line.amount
+        tax = line.tax_amount + line.reverse_tax_amount
+        if tax and line.tax_rate_id is not None:
+            for part, share in split(rates[line.tax_rate_id], tax, places):
+                claimed = recoverable(part, share, places)
+                cost += share - claimed
+                if claimed:
+                    account_id = purchase_account(part)
+                    tax_by_account[account_id] = tax_by_account.get(account_id, ZERO) + claimed
+                if line.reverse_tax_amount:
+                    owed_by_account[part.account_id] = (
+                        owed_by_account.get(part.account_id, ZERO) + share
+                    )
+        if cost:
+            amounts.append((line.account_id, line.description, cost))
+    amounts += [(account_id, "Tax", amount) for account_id, amount in tax_by_account.items()]
+    amounts += [
+        (account_id, "Tax owed on a reverse charge", -amount)
+        for account_id, amount in owed_by_account.items()
+    ]
+    return amounts

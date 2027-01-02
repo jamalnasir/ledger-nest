@@ -40,6 +40,14 @@ import { ProfitAndLossPage } from '../features/reports/ProfitAndLossPage.tsx'
 import { ReportsLayout } from '../features/reports/ReportsLayout.tsx'
 import { TaxReportPage } from '../features/reports/TaxReportPage.tsx'
 import { TrialBalancePage } from '../features/reports/TrialBalancePage.tsx'
+import { ItemsPage } from '../features/items/ItemsPage.tsx'
+import { ExpenseFormPage } from '../features/purchases/ExpenseFormPage.tsx'
+import { ExpenseListPage } from '../features/purchases/ExpenseListPage.tsx'
+import { ExpensePage } from '../features/purchases/ExpensePage.tsx'
+import { ItemReportPage } from '../features/reports/ItemReportPage.tsx'
+import { QuotationFormPage } from '../features/sales/QuotationFormPage.tsx'
+import { QuotationListPage } from '../features/sales/QuotationListPage.tsx'
+import { QuotationPage } from '../features/sales/QuotationPage.tsx'
 import { CustomersPage } from '../features/sales/CustomersPage.tsx'
 import { CustomerStatementPage } from '../features/sales/CustomerStatementPage.tsx'
 import { InvoiceFormPage } from '../features/sales/InvoiceFormPage.tsx'
@@ -57,11 +65,11 @@ import { SecurityPage } from '../features/settings/SecurityPage.tsx'
 import { RolesPage } from '../features/settings/RolesPage.tsx'
 import { MembersPage } from '../features/settings/MembersPage.tsx'
 import { OrganisationPage } from '../features/settings/OrganisationPage.tsx'
-import { RequireAuth, RequireRole, SignedOutOnly } from './guards.tsx'
+import { RequireAuth, RequireLevel, RequireRole, SignedOutOnly } from './guards.tsx'
 import { navigation } from './navigation.ts'
 
 // Pages that exist; the other navigation items still show a placeholder.
-const BUILT = ['/', '/ledger', '/sales', '/purchases', '/banking', '/reports']
+const BUILT = ['/', '/ledger', '/sales', '/purchases', '/banking', '/reports', '/items']
 
 export const router = createBrowserRouter([
   // Links from emails: they work whether or not the person is signed in.
@@ -92,18 +100,18 @@ export const router = createBrowserRouter([
               {
                 path: 'entries/new',
                 element: (
-                  <RequireRole minimum="clerk">
+                  <RequireLevel module="ledger" level="draft">
                     <JournalEntryFormPage />
-                  </RequireRole>
+                  </RequireLevel>
                 ),
               },
               { path: 'entries/:entryId', element: <JournalEntryPage /> },
               {
                 path: 'entries/:entryId/edit',
                 element: (
-                  <RequireRole minimum="clerk">
+                  <RequireLevel module="ledger" level="draft">
                     <JournalEntryFormPage />
-                  </RequireRole>
+                  </RequireLevel>
                 ),
               },
               { path: 'accounts', element: <AccountsPage /> },
@@ -124,6 +132,7 @@ export const router = createBrowserRouter([
               { path: 'aged-receivables', element: <AgedReceivablesPage /> },
               { path: 'aged-payables', element: <AgedPayablesPage /> },
               { path: 'tax', element: <TaxReportPage /> },
+              { path: 'items', element: <ItemReportPage /> },
             ],
           },
           { path: 'banking', element: <BankAccountsPage /> },
@@ -136,54 +145,64 @@ export const router = createBrowserRouter([
               {
                 path: 'bills/new',
                 element: (
-                  <RequireRole minimum="clerk">
+                  <RequireLevel module="purchases" level="draft">
                     <BillFormPage />
-                  </RequireRole>
+                  </RequireLevel>
                 ),
               },
               {
                 path: 'vendor-credits/new',
                 element: (
-                  <RequireRole minimum="clerk">
+                  <RequireLevel module="purchases" level="draft">
                     <BillFormPage kind="vendor_credit" />
-                  </RequireRole>
+                  </RequireLevel>
                 ),
               },
               { path: 'bills/:billId', element: <BillPage /> },
               {
                 path: 'bills/:billId/edit',
                 element: (
-                  <RequireRole minimum="clerk">
+                  <RequireLevel module="purchases" level="draft">
                     <BillFormPage />
-                  </RequireRole>
+                  </RequireLevel>
                 ),
               },
               { path: 'orders', element: <PurchaseOrderListPage /> },
               {
                 path: 'orders/new',
                 element: (
-                  <RequireRole minimum="clerk">
+                  <RequireLevel module="purchases" level="draft">
                     <PurchaseOrderFormPage />
-                  </RequireRole>
+                  </RequireLevel>
                 ),
               },
               { path: 'orders/:orderId', element: <PurchaseOrderPage /> },
               {
                 path: 'orders/:orderId/edit',
                 element: (
-                  <RequireRole minimum="clerk">
+                  <RequireLevel module="purchases" level="draft">
                     <PurchaseOrderFormPage />
-                  </RequireRole>
+                  </RequireLevel>
                 ),
               },
+              { path: 'expenses', element: <ExpenseListPage /> },
+              {
+                path: 'expenses/new',
+                element: (
+                  <RequireLevel module="purchases" level="post">
+                    <ExpenseFormPage />
+                  </RequireLevel>
+                ),
+              },
+              { path: 'expenses/:expenseId', element: <ExpensePage /> },
               { path: 'vendors', element: <VendorsPage /> },
               { path: 'payments', element: <VendorPaymentListPage /> },
               {
                 path: 'payments/new',
                 element: (
-                  <RequireRole minimum="accountant">
+                  <RequireLevel module="purchases" level="post">
                     <VendorPaymentFormPage />
-                  </RequireRole>
+                  </RequireLevel>
                 ),
               },
               { path: 'payments/:paymentId', element: <VendorPaymentPage /> },
@@ -198,26 +217,44 @@ export const router = createBrowserRouter([
               {
                 path: 'invoices/new',
                 element: (
-                  <RequireRole minimum="clerk">
+                  <RequireLevel module="sales" level="draft">
                     <InvoiceFormPage />
-                  </RequireRole>
+                  </RequireLevel>
                 ),
               },
               {
                 path: 'credit-notes/new',
                 element: (
-                  <RequireRole minimum="clerk">
+                  <RequireLevel module="sales" level="draft">
                     <InvoiceFormPage kind="credit_note" />
-                  </RequireRole>
+                  </RequireLevel>
                 ),
               },
               { path: 'invoices/:invoiceId', element: <InvoicePage /> },
               {
                 path: 'invoices/:invoiceId/edit',
                 element: (
-                  <RequireRole minimum="clerk">
+                  <RequireLevel module="sales" level="draft">
                     <InvoiceFormPage />
-                  </RequireRole>
+                  </RequireLevel>
+                ),
+              },
+              { path: 'quotations', element: <QuotationListPage /> },
+              {
+                path: 'quotations/new',
+                element: (
+                  <RequireLevel module="sales" level="draft">
+                    <QuotationFormPage />
+                  </RequireLevel>
+                ),
+              },
+              { path: 'quotations/:quotationId', element: <QuotationPage /> },
+              {
+                path: 'quotations/:quotationId/edit',
+                element: (
+                  <RequireLevel module="sales" level="draft">
+                    <QuotationFormPage />
+                  </RequireLevel>
                 ),
               },
               { path: 'customers', element: <CustomersPage /> },
@@ -226,9 +263,9 @@ export const router = createBrowserRouter([
               {
                 path: 'payments/new',
                 element: (
-                  <RequireRole minimum="accountant">
+                  <RequireLevel module="sales" level="post">
                     <PaymentFormPage />
-                  </RequireRole>
+                  </RequireLevel>
                 ),
               },
               { path: 'payments/:paymentId', element: <PaymentPage /> },
@@ -241,6 +278,7 @@ export const router = createBrowserRouter([
               path: item.path,
               element: <ComingSoon title={item.label} summary={item.summary} />,
             })),
+          { path: 'items', element: <ItemsPage /> },
           { path: 'settings/organisation', element: <OrganisationPage /> },
           { path: 'settings/companies', element: <CompaniesPage /> },
           { path: 'settings/numbering', element: <NumberingPage /> },

@@ -72,6 +72,7 @@ def _apply(
             unit_price=line.unit_price,
             account_id=line.account_id,
             tax_rate_id=line.tax_rate_id,
+            item_id=line.item_id,
             tax_percent=line.tax_percent,
             amount=line.amount,
             tax_amount=line.tax_amount,
@@ -187,6 +188,7 @@ def convert_to_bill(session: Session, actor: Actor, order: PurchaseOrder) -> Bil
                     unit_price=line.unit_price,
                     account_id=line.account_id,
                     tax_rate_id=line.tax_rate_id,
+                    item_id=line.item_id,
                 )
                 for line in order.lines
             ],
@@ -243,6 +245,7 @@ def to_order_out(session: Session, order: PurchaseOrder) -> OrderOut:
                 unit_price=line.unit_price,
                 account_id=line.account_id,
                 tax_rate_id=line.tax_rate_id,
+                item_id=line.item_id,
                 tax_percent=line.tax_percent,
                 amount=line.amount,
                 tax_amount=line.tax_amount,

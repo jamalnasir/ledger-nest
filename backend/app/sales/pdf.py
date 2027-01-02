@@ -26,6 +26,8 @@ def invoice_pdf(
     number: str,
     *,
     reverse_charge: bool = False,
+    title: str | None = None,
+    due_label: str | None = "Due",
 ) -> bytes:
     """One A4 page (more if there are many lines): who, what, and what is owed."""
     currency = company.base_currency
@@ -61,15 +63,16 @@ def invoice_pdf(
         if detail:
             line(detail, size=9, grey=True)
     pdf.ln(4)
-    title = _TITLES[invoice.kind]
-    if invoice.status is InvoiceStatus.DRAFT:
-        title += " (draft)"
-    elif invoice.status is InvoiceStatus.VOID:
-        title += " (void)"
-    line(f"{title} {number}", size=13, style="B")
+    # Another document in the same layout, such as a quotation, brings its own title.
+    heading = title or _TITLES[invoice.kind]
+    if title is None and invoice.status is InvoiceStatus.DRAFT:
+        heading += " (draft)"
+    elif title is None and invoice.status is InvoiceStatus.VOID:
+        heading += " (void)"
+    line(f"{heading} {number}", size=13, style="B")
     details = [f"Date: {invoice.invoice_date:%d %B %Y}"]
-    if invoice.kind is InvoiceKind.INVOICE:
-        details.append(f"Due: {invoice.due_date:%d %B %Y}")
+    if invoice.kind is InvoiceKind.INVOICE and due_label:
+        details.append(f"{due_label}: {invoice.due_date:%d %B %Y}")
     if invoice.reference:
         details.append(f"Reference: {invoice.reference}")
     line("    ".join(details), grey=True)

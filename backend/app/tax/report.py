@@ -13,7 +13,15 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.ledger.documents import tenant_money_places
-from app.purchases.models import Bill, BillKind, BillLine, BillStatus
+from app.purchases.models import (
+    Bill,
+    BillKind,
+    BillLine,
+    BillStatus,
+    Expense,
+    ExpenseLine,
+    ExpenseStatus,
+)
 from app.sales.models import Invoice, InvoiceKind, InvoiceLine, InvoiceStatus, TaxRate
 from app.tax.calc import recoverable, split
 from app.tax.schemas import TaxReportOut, TaxReportRowOut, TaxReportTotalsOut
@@ -69,6 +77,25 @@ def tax_report(session: Session, date_from: date, date_to: date) -> TaxReportOut
             row.sales_tax += sign * share
             row.lines += 1
 
+    def add_purchase(
+        rate_id: int | None, amount: Decimal, tax: Decimal, reverse_tax: Decimal, sign: int
+    ) -> None:
+        rate = rates.get(rate_id) if rate_id is not None else None
+        if rate is None:
+            row = report.row(None)
+            row.purchases_net += sign * amount
+            row.lines += 1
+            return
+        for part, share in split(rate, tax + reverse_tax, places):
+            claimed = recoverable(part, share, places)
+            row = report.row(part.id)
+            row.purchases_net += sign * amount
+            row.purchases_tax += sign * claimed
+            row.purchases_tax_not_recoverable += sign * (share - claimed)
+            if reverse_tax:
+                row.reverse_charge_tax += sign * share
+            row.lines += 1
+
     purchases = session.execute(
         select(
             BillLine.tax_rate_id,
@@ -85,22 +112,26 @@ def tax_report(session: Session, date_from: date, date_to: date) -> TaxReportOut
         )
     )
     for rate_id, amount, tax, reverse_tax, bill_kind in purchases:
-        sign = -1 if bill_kind is BillKind.VENDOR_CREDIT else 1
-        rate = rates.get(rate_id) if rate_id is not None else None
-        if rate is None:
-            row = report.row(None)
-            row.purchases_net += sign * amount
-            row.lines += 1
-            continue
-        for part, share in split(rate, tax + reverse_tax, places):
-            claimed = recoverable(part, share, places)
-            row = report.row(part.id)
-            row.purchases_net += sign * amount
-            row.purchases_tax += sign * claimed
-            row.purchases_tax_not_recoverable += sign * (share - claimed)
-            if reverse_tax:
-                row.reverse_charge_tax += sign * share
-            row.lines += 1
+        add_purchase(
+            rate_id, amount, tax, reverse_tax, -1 if bill_kind is BillKind.VENDOR_CREDIT else 1
+        )
+
+    paid_on_the_spot = session.execute(
+        select(
+            ExpenseLine.tax_rate_id,
+            ExpenseLine.amount,
+            ExpenseLine.tax_amount,
+            ExpenseLine.reverse_tax_amount,
+        )
+        .join(Expense, Expense.id == ExpenseLine.expense_id)
+        .where(
+            Expense.status == ExpenseStatus.POSTED,
+            Expense.expense_date >= date_from,
+            Expense.expense_date <= date_to,
+        )
+    )
+    for rate_id, amount, tax, reverse_tax in paid_on_the_spot:
+        add_purchase(rate_id, amount, tax, reverse_tax, 1)
 
     def out(rate_id: int | None, row: _Row) -> TaxReportRowOut:
         rate = rates.get(rate_id) if rate_id is not None else None
