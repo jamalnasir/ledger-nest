@@ -8,7 +8,7 @@ export function roleAtLeast(role: Role, minimum: Role): boolean {
 }
 
 /** The parts of the application a role sets a level for. */
-export const MODULES = ['ledger', 'sales', 'purchases', 'banking', 'reports'] as const
+export const MODULES = ['ledger', 'sales', 'purchases', 'inventory', 'banking', 'reports'] as const
 export type Module = (typeof MODULES)[number]
 
 /** What a member may do in a module, from nothing to everything. */
@@ -19,6 +19,7 @@ export const MODULE_LABELS: Record<Module, string> = {
   ledger: 'General ledger',
   sales: 'Sales',
   purchases: 'Purchases',
+  inventory: 'Inventory',
   banking: 'Banking',
   reports: 'Reports',
 }

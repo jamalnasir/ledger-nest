@@ -38,6 +38,7 @@ def test_a_custom_role_sets_a_level_for_each_module(client: TestClient) -> None:
         "ledger": "none",
         "sales": "post",
         "purchases": "none",
+        "inventory": "none",
         "banking": "none",
         "reports": "view",
     }

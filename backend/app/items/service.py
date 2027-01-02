@@ -5,7 +5,8 @@ from fastapi import HTTPException, status
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
-from app.items.models import Item
+from app.inventory.models import StockLevel, StockMovement
+from app.items.models import Item, ItemKind
 from app.items.schemas import ItemIn, ItemOut, ItemReportOut, ItemReportRowOut
 from app.ledger.common import Actor, audit
 from app.ledger.models import Account, AccountType
@@ -28,8 +29,34 @@ from app.sales.models import (
 ZERO = Decimal(0)
 
 
-def to_item_out(item: Item) -> ItemOut:
-    return ItemOut.model_validate(item, from_attributes=True)
+def to_item_out(item: Item, on_hand: Decimal | None = None) -> ItemOut:
+    out = ItemOut.model_validate(item, from_attributes=True)
+    if item.track_stock:
+        out.quantity_on_hand = on_hand or ZERO
+    return out
+
+
+def items_out(session: Session, items: list[Item]) -> list[ItemOut]:
+    """The items with what is in stock of each."""
+    tracked = [item.id for item in items if item.track_stock]
+    rows = (
+        session.execute(
+            select(StockLevel.item_id, func.sum(StockLevel.quantity))
+            .where(StockLevel.item_id.in_(tracked))
+            .group_by(StockLevel.item_id)
+        ).all()
+        if tracked
+        else []
+    )
+    on_hand = {item_id: Decimal(quantity or 0) for item_id, quantity in rows}
+    return [to_item_out(item, on_hand.get(item.id)) for item in items]
+
+
+def _has_moved(session: Session, item_id: int) -> bool:
+    found = session.scalar(
+        select(StockMovement.id).where(StockMovement.item_id == item_id).limit(1)
+    )
+    return found is not None
 
 
 def list_items(session: Session, *, active_only: bool = False) -> list[Item]:
@@ -63,6 +90,10 @@ def _check(session: Session, body: ItemIn, *, except_id: int | None = None) -> N
     existing = session.scalar(select(Item.id).where(Item.code == body.code))
     if existing is not None and existing != except_id:
         raise HTTPException(status.HTTP_409_CONFLICT, f"The code {body.code} is already in use")
+    if body.track_stock and body.kind is not ItemKind.PRODUCT:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "Stock can be tracked for products only"
+        )
 
     def account(account_id: int | None, allowed: tuple[AccountType, ...], words: str) -> None:
         if account_id is None:
@@ -108,6 +139,11 @@ def create_item(session: Session, actor: Actor, body: ItemIn) -> Item:
 def update_item(session: Session, actor: Actor, item: Item, body: ItemIn) -> Item:
     """Changes an item. Documents keep what their lines were saved with."""
     _check(session, body, except_id=item.id)
+    if item.track_stock and not body.track_stock and _has_moved(session, item.id):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "This item has stock movements, so its stock must stay tracked",
+        )
     _set(item, body)
     session.flush()
     audit(session, actor, "item.updated", "item", item.id, {"code": item.code, "name": item.name})
@@ -116,6 +152,7 @@ def update_item(session: Session, actor: Actor, item: Item, body: ItemIn) -> Ite
 
 def delete_item(session: Session, actor: Actor, item: Item) -> None:
     for column in (
+        StockMovement.item_id,
         InvoiceLine.item_id,
         BillLine.item_id,
         PurchaseOrderLine.item_id,

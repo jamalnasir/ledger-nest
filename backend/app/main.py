@@ -5,6 +5,7 @@ from app.auth.router import router as auth_router
 from app.banking.router import router as banking_router
 from app.core import health, observability
 from app.core.config import get_settings
+from app.inventory.router import router as inventory_router
 from app.items.router import router as items_router
 from app.ledger.router import router as ledger_router
 from app.platform.router import router as platform_router
@@ -49,6 +50,7 @@ def create_app() -> FastAPI:
     api.include_router(ai_router)
     api.include_router(platform_router)
     api.include_router(items_router)
+    api.include_router(inventory_router)
     api.include_router(quotations_router)
     api.include_router(expenses_router)
     application.include_router(api)

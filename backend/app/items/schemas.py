@@ -25,6 +25,9 @@ class ItemIn(BaseModel):
     sale_tax_rate_id: int | None = None
     purchase_tax_rate_id: int | None = None
     is_active: bool = True
+    # Products only: keep count of the stock, and post its cost when it is sold.
+    track_stock: bool = False
+    reorder_level: Price | None = None
 
 
 class ItemOut(BaseModel):
@@ -41,6 +44,10 @@ class ItemOut(BaseModel):
     sale_tax_rate_id: int | None
     purchase_tax_rate_id: int | None
     is_active: bool
+    track_stock: bool = False
+    reorder_level: MoneyOut | None = None
+    # In all warehouses together. None for an item whose stock is not tracked.
+    quantity_on_hand: MoneyOut | None = None
 
 
 class ItemReportRowOut(BaseModel):

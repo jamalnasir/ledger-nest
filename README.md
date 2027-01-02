@@ -43,7 +43,19 @@ and run with Docker Compose.
   - opening balances for a company that moves from another system
 - Products and services: a catalogue with the usual price, account and tax of each item
   for sales and for purchases. Choosing an item fills a line in. A report shows what was
-  sold and bought of each. Stock is not counted.
+  sold and bought of each.
+- Inventory, for products whose stock is tracked:
+  - warehouses, and the quantity and value of each item in each one, now or on any day
+  - a bill puts stock in at what it cost (with any tax that cannot be claimed back); an
+    invoice takes it out and posts its cost from inventory to cost of goods sold
+  - average cost or first in, first out, chosen for the company
+  - credit notes and vendor credits bring stock back or send it back
+  - stock adjustments for opening stock, counts, damage and loss; transfers between
+    warehouses
+  - more than there is cannot be sold, and stock that has been sold on cannot be undone
+    by voiding its bill
+  - the history of each item, and a reorder level that marks low stock
+  - the stock report shows the inventory account next to it, so a difference is seen
 - Sales and receivables:
   - customers with payment terms, and tax rates
   - quotations: drafted, sent, accepted or declined, as PDF, and turned into an invoice
@@ -158,6 +170,7 @@ stack sends email to Mailpit, at <http://localhost:8025>.
 | `backend/app/platform` | Plans, limits, and the area for the people who run the service |
 | `backend/app/ai` | AI providers, the features that use them, and the record of every call |
 | `backend/app/items` | Products and services, and the report of what was sold and bought |
+| `backend/app/inventory` | Warehouses, stock movements and costing, adjustments, transfers |
 | `backend/app/tax` | Tax calculation, country presets, tax report, electronic invoices |
 | `backend/alembic` | Database migrations |
 | `frontend/src` | React app: `api`, `components`, `features`, `i18n`, `routes`, `utils` |
@@ -271,6 +284,8 @@ Done:
     duplicate warnings, with a choice of provider
 11. Running it as a service: plans, limits and trials, a platform admin area, backups
     with a restore check, monitoring, security hardening
+12. Inventory: warehouses, stock from bills and invoices, average and first in, first
+    out costing, adjustments and transfers
 
 Not built yet:
 
@@ -279,7 +294,9 @@ Not built yet:
 - Vendor statements, and sending purchase orders by email
 - Goods received against a purchase order, and part-billing an order
 - Bank feeds, and matching one statement line to several entries
-- Stock on hand for products, fixed asset registers, budgets, recurring documents
+- Fixed asset registers, budgets, recurring documents
+- Batches, serial numbers and expiry dates; landed costs; assemblies made from parts;
+  stock reserved by an order; selling more than is in stock
 - Sending quotations by email, and attaching receipts to expenses
 - Tax returns in each country's own layout, and filing them; sending electronic invoices
   through a network such as Peppol; national rules on top of EN 16931

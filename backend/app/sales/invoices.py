@@ -11,6 +11,8 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.db import utcnow_seconds
 from app.core.mail import Attachment, Email
+from app.inventory import postings as stock_postings
+from app.inventory import stock
 from app.items.service import check_items
 from app.ledger import journals, numbering
 from app.ledger.approvals import check_second_person
@@ -191,6 +193,7 @@ def _build_lines(
     }
 
     check_items(session, {line.item_id for line in lines})
+    stock.check_warehouses(session, (line.warehouse_id for line in lines))
     built = []
     for number, line in enumerate(lines, start=1):
         account = accounts.get(line.account_id)
@@ -223,6 +226,7 @@ def _build_lines(
                 account_id=account.id,
                 tax_rate_id=None if rate is None else rate.id,
                 item_id=line.item_id,
+                warehouse_id=line.warehouse_id,
                 tax_percent=taxed.percent,
                 amount=taxed.amount,
                 tax_amount=taxed.tax_amount,
@@ -304,6 +308,8 @@ def post_invoice(session: Session, actor: Actor, invoice: Invoice) -> Invoice:
 
     An invoice debits accounts receivable with its total, and credits each line's income
     account and the tax accounts. A credit note is the same entry the other way round.
+    Lines that sell stock also take it out of the warehouse, and move what it cost from
+    inventory to cost of goods sold.
     """
     noun = _noun(invoice)
     if invoice.status is not InvoiceStatus.DRAFT:
@@ -336,6 +342,7 @@ def post_invoice(session: Session, actor: Actor, invoice: Invoice) -> Invoice:
             for part, share in split_tax(rates[line.tax_rate_id], line.tax_amount, places):
                 tax_by_account[part.account_id] = tax_by_account.get(part.account_id, ZERO) + share
     amounts += [(account_id, "Tax", amount) for account_id, amount in tax_by_account.items()]
+    stock_lines = stock_postings.post_sale(session, invoice, label, places)
 
     # The control account (receivables) takes the total on one side, the lines the other.
     control_side, line_side = ("debit", "credit")
@@ -358,6 +365,16 @@ def post_invoice(session: Session, actor: Actor, invoice: Invoice) -> Invoice:
                     **{line_side: amount},
                 )
                 for number, (account_id, description, amount) in enumerate(amounts, start=2)
+            ),
+            *(
+                JournalLine(
+                    line_no=number,
+                    account_id=posting.account_id,
+                    description=posting.description,
+                    debit=posting.debit,
+                    credit=posting.credit,
+                )
+                for number, posting in enumerate(stock_lines, start=len(amounts) + 2)
             ),
         ],
     )
@@ -406,6 +423,7 @@ def void_invoice(session: Session, actor: Actor, invoice: Invoice, on: date) -> 
             "This invoice has payments or credit against it. Remove those first.",
         )
     label = invoice_label(invoice)
+    stock.undo_source(session, SOURCE_TYPE, invoice.id, on)
     entry = journals.get_entry(session, invoice.journal_entry_id, lock=True)
     journals.reverse_entry(session, actor, entry, on, f"Void of {noun} {label}", document=True)
     invoice.status = InvoiceStatus.VOID
@@ -620,6 +638,7 @@ def to_invoice_out(session: Session, invoice: Invoice) -> InvoiceOut:
                 account_id=line.account_id,
                 tax_rate_id=line.tax_rate_id,
                 item_id=line.item_id,
+                warehouse_id=line.warehouse_id,
                 tax_percent=line.tax_percent,
                 amount=line.amount,
                 tax_amount=line.tax_amount,

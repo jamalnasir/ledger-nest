@@ -55,6 +55,8 @@ export interface InvoiceLine {
   tax_rate_id: number | null
   /** The product or service the line was filled in from. */
   item_id: number | null
+  /** Where a stock item on the line is taken from or put; `null` is the default warehouse. */
+  warehouse_id: number | null
   tax_percent: string
   amount: string
   tax_amount: string

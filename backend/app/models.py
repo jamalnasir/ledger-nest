@@ -8,6 +8,7 @@ from app.audit import models as audit_models
 from app.auth import models as auth_models
 from app.banking import models as banking_models
 from app.core.db import Base
+from app.inventory import models as inventory_models
 from app.items import models as items_models
 from app.ledger import models as ledger_models
 from app.platform import models as platform_models
@@ -21,6 +22,7 @@ __all__ = [
     "audit_models",
     "auth_models",
     "banking_models",
+    "inventory_models",
     "items_models",
     "ledger_models",
     "platform_models",

@@ -46,7 +46,7 @@ def _actor(access: TenantAccess, info: RequestInfo) -> Actor:
 @router.get("", response_model=list[ItemOut])
 def list_items(access: ViewAccess, active_only: bool = False) -> list[ItemOut]:
     items = service.list_items(access.session, active_only=active_only)
-    return [service.to_item_out(item) for item in items]
+    return service.items_out(access.session, items)
 
 
 @router.post("", response_model=ItemOut, status_code=status.HTTP_201_CREATED)
@@ -74,7 +74,7 @@ def update_item(item_id: int, body: ItemIn, access: EditAccess, info: RequestInf
     item = service.get_item(access.session, item_id, lock=True)
     service.update_item(access.session, _actor(access, info), item, body)
     access.session.commit()
-    return service.to_item_out(item)
+    return service.items_out(access.session, [item])[0]
 
 
 @router.delete("/{item_id}", status_code=status.HTTP_204_NO_CONTENT)

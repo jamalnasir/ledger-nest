@@ -168,6 +168,11 @@ class BillLine(IdMixin, CompanyScoped, Base):
         ForeignKeyConstraint(
             ["tenant_id", "item_id"], ["items.tenant_id", "items.id"], ondelete="RESTRICT"
         ),
+        ForeignKeyConstraint(
+            ["tenant_id", "warehouse_id"],
+            ["warehouses.tenant_id", "warehouses.id"],
+            ondelete="RESTRICT",
+        ),
     )
 
     bill_id: Mapped[int] = mapped_column(BigId)
@@ -180,6 +185,8 @@ class BillLine(IdMixin, CompanyScoped, Base):
     tax_rate_id: Mapped[int | None] = mapped_column(BigId)
     # The product or service the line was filled in from, if any.
     item_id: Mapped[int | None] = mapped_column(BigId)
+    # Where a stock item on the line is taken from or put. Empty: the default warehouse.
+    warehouse_id: Mapped[int | None] = mapped_column(BigId)
     # The percentage at the time the line was saved; a later change of the rate leaves it.
     tax_percent: Mapped[Decimal] = mapped_column(Numeric(7, 4), default=Decimal(0))
     amount: Mapped[Money]

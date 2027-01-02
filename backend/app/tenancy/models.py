@@ -41,7 +41,7 @@ class Level(enum.IntEnum):
 
 
 # The parts of the application a custom role sets a level for.
-MODULES = ("ledger", "sales", "purchases", "banking", "reports")
+MODULES = ("ledger", "sales", "purchases", "inventory", "banking", "reports")
 
 # The built-in roles have the same level in every module.
 ROLE_LEVELS = {

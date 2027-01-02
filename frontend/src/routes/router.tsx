@@ -44,6 +44,14 @@ import { AiSettingsPage } from '../features/ai/AiSettingsPage.tsx'
 import { ReadDocumentPage } from '../features/ai/ReadDocumentPage.tsx'
 import { PlatformPage } from '../features/platform/PlatformPage.tsx'
 import { PlanPage } from '../features/settings/PlanPage.tsx'
+import { AdjustmentFormPage } from '../features/inventory/AdjustmentFormPage.tsx'
+import { AdjustmentListPage, AdjustmentPage } from '../features/inventory/AdjustmentPages.tsx'
+import { InventoryLayout } from '../features/inventory/InventoryLayout.tsx'
+import { ItemMovementsPage } from '../features/inventory/ItemMovementsPage.tsx'
+import { StockPage } from '../features/inventory/StockPage.tsx'
+import { TransferFormPage } from '../features/inventory/TransferFormPage.tsx'
+import { TransferListPage, TransferPage } from '../features/inventory/TransferPages.tsx'
+import { WarehousesPage } from '../features/inventory/WarehousesPage.tsx'
 import { ItemsPage } from '../features/items/ItemsPage.tsx'
 import { ExpenseFormPage } from '../features/purchases/ExpenseFormPage.tsx'
 import { ExpenseListPage } from '../features/purchases/ExpenseListPage.tsx'
@@ -73,7 +81,17 @@ import { RequireAuth, RequireLevel, RequireRole, SignedOutOnly } from './guards.
 import { navigation } from './navigation.ts'
 
 // Pages that exist; the other navigation items still show a placeholder.
-const BUILT = ['/', '/ledger', '/sales', '/purchases', '/banking', '/reports', '/items', '/platform']
+const BUILT = [
+  '/',
+  '/ledger',
+  '/sales',
+  '/purchases',
+  '/inventory',
+  '/banking',
+  '/reports',
+  '/items',
+  '/platform',
+]
 
 export const router = createBrowserRouter([
   // Links from emails: they work whether or not the person is signed in.
@@ -291,6 +309,39 @@ export const router = createBrowserRouter([
               element: <ComingSoon title={item.label} summary={item.summary} />,
             })),
           { path: 'items', element: <ItemsPage /> },
+          {
+            path: 'inventory',
+            element: (
+              <RequireLevel module="inventory" level="view">
+                <InventoryLayout />
+              </RequireLevel>
+            ),
+            children: [
+              { index: true, element: <StockPage /> },
+              { path: 'items/:itemId', element: <ItemMovementsPage /> },
+              { path: 'adjustments', element: <AdjustmentListPage /> },
+              {
+                path: 'adjustments/new',
+                element: (
+                  <RequireLevel module="inventory" level="post">
+                    <AdjustmentFormPage />
+                  </RequireLevel>
+                ),
+              },
+              { path: 'adjustments/:adjustmentId', element: <AdjustmentPage /> },
+              { path: 'transfers', element: <TransferListPage /> },
+              {
+                path: 'transfers/new',
+                element: (
+                  <RequireLevel module="inventory" level="post">
+                    <TransferFormPage />
+                  </RequireLevel>
+                ),
+              },
+              { path: 'transfers/:transferId', element: <TransferPage /> },
+              { path: 'warehouses', element: <WarehousesPage /> },
+            ],
+          },
           { path: 'settings/organisation', element: <OrganisationPage /> },
           { path: 'settings/plan', element: <PlanPage /> },
           { path: 'platform', element: <PlatformPage /> },

@@ -17,6 +17,9 @@ const chair: Item = {
   sale_tax_rate_id: 3,
   purchase_tax_rate_id: null,
   is_active: true,
+  track_stock: false,
+  reorder_level: null,
+  quantity_on_hand: null,
 }
 
 test('an item fills a sales line with what it knows', () => {
@@ -31,6 +34,13 @@ test('an item fills a sales line with what it knows', () => {
 
 test('on the side it knows nothing about, only the name is filled in', () => {
   expect(lineFromItem(chair, 'purchases')).toEqual({ item_id: '7', description: 'Office chair' })
+})
+
+test('a stock item that is bought goes to the inventory account', () => {
+  const stocked = { ...chair, track_stock: true, expense_account_id: 21 }
+  expect(lineFromItem(stocked, 'purchases', 12).account_id).toBe('12')
+  expect(lineFromItem(stocked, 'sales', 12).account_id).toBe('14')
+  expect(lineFromItem({ ...stocked, track_stock: false }, 'purchases', 12).account_id).toBe('21')
 })
 
 test('an inactive item is offered only where it is already chosen', () => {

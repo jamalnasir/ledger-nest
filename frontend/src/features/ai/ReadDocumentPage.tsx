@@ -68,6 +68,7 @@ export function ReadDocumentPage() {
     account_id: line.account_id === null ? '' : String(line.account_id),
     tax_rate_id: line.tax_rate_id === null ? '' : String(line.tax_rate_id),
     item_id: '',
+    warehouse_id: '',
   }))
   const openAsBill = () =>
     navigate('/purchases/bills/new', {

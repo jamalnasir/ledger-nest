@@ -22,11 +22,21 @@ export function itemOptions(items: Item[], chosen: string) {
 
 /**
  * What choosing an item puts on a line. Only what the item knows is filled in: an item
- * with no price, account or tax for this side leaves what is there.
+ * with no price, account or tax for this side leaves what is there. A stock item that
+ * is bought goes to the inventory account, whatever the item's own account is.
  */
-export function lineFromItem(item: Item, side: 'sales' | 'purchases') {
+export function lineFromItem(
+  item: Item,
+  side: 'sales' | 'purchases',
+  inventoryAccountId: number | null = null,
+) {
   const price = side === 'sales' ? item.sale_price : item.purchase_price
-  const account = side === 'sales' ? item.income_account_id : item.expense_account_id
+  const account =
+    side === 'sales'
+      ? item.income_account_id
+      : item.track_stock && inventoryAccountId !== null
+        ? inventoryAccountId
+        : item.expense_account_id
   const tax = side === 'sales' ? item.sale_tax_rate_id : item.purchase_tax_rate_id
   return {
     item_id: String(item.id),

@@ -17,6 +17,12 @@ export interface Item {
   sale_tax_rate_id: number | null
   purchase_tax_rate_id: number | null
   is_active: boolean
+  /** Products only: stock is counted, and its cost is posted when it is sold. */
+  track_stock: boolean
+  /** Stock at or below this is reported as low. */
+  reorder_level: string | null
+  /** In all warehouses together; `null` for an item whose stock is not tracked. */
+  quantity_on_hand: string | null
 }
 
 export interface ItemReportRow {

@@ -29,6 +29,11 @@ import { todayIso } from '../../utils/dates.ts'
 import { currencyPlaces, fromUnits, isAmount, includedTax, multiplyUnits, toUnits } from '../../utils/decimal.ts'
 import { formatMoney } from '../../utils/money.ts'
 import { useOrganisation } from '../auth/auth-context.ts'
+import {
+  useInventorySettings,
+  useWarehouses,
+  warehouseOptions,
+} from '../inventory/inventory-api.ts'
 import { itemOptions, lineFromItem, useItems } from '../items/items-api.ts'
 import {
   postableAccounts,
@@ -58,6 +63,7 @@ const lineSchema = z.object({
   account_id: z.string().min(1, 'Choose an account'),
   tax_rate_id: z.string(),
   item_id: z.string(),
+  warehouse_id: z.string(),
 })
 
 const schema = z
@@ -89,6 +95,8 @@ export function BillFormPage({ kind = 'bill' }: { kind?: BillKind }) {
   const accounts = useAccounts()
   const vendors = useVendors()
   const taxRates = useTaxRates()
+  // Waited for, so a stock item chosen at once already knows its inventory account.
+  const stockSettings = useInventorySettings()
   const bill = useQuery({
     queryKey: key('bill', billId),
     queryFn: () => apiFetch<Bill>(`/purchases/bills/${billId}`),
@@ -97,7 +105,9 @@ export function BillFormPage({ kind = 'bill' }: { kind?: BillKind }) {
 
   const error = accounts.error ?? vendors.error ?? taxRates.error ?? bill.error
   if (error) return <FormError error={error} />
-  if (!accounts.data || !vendors.data || !taxRates.data) return <Loader aria-label="Loading" />
+  if (!accounts.data || !vendors.data || !taxRates.data || stockSettings.isPending) {
+    return <Loader aria-label="Loading" />
+  }
   if (billId !== undefined && !bill.data) return <Loader aria-label="Loading" />
   if (bill.data && bill.data.status !== 'draft') {
     return (
@@ -159,9 +169,15 @@ function BillForm({ kind, accounts, vendors, taxRates, bill }: FormProps) {
     account_id: defaultAccount,
     tax_rate_id: '',
     item_id: '',
+    warehouse_id: '',
   }
   // The item column appears only for a company that has items.
   const items = useItems().data ?? []
+  // The warehouse column appears only when there is a choice to make.
+  const warehouses = useWarehouses().data ?? []
+  const stockAccount = useInventorySettings().data?.inventory_account_id ?? null
+  const isStock = (itemId: string | undefined) =>
+    items.some((item) => String(item.id) === itemId && item.track_stock)
   const shown = (value: string) => fromUnits(toUnits(value))
   const prefill = (useLocation().state as { prefill?: Partial<FormValues> } | null)?.prefill
 
@@ -184,6 +200,7 @@ function BillForm({ kind, accounts, vendors, taxRates, bill }: FormProps) {
             account_id: String(line.account_id),
             tax_rate_id: line.tax_rate_id === null ? '' : String(line.tax_rate_id),
             item_id: line.item_id === null ? '' : String(line.item_id),
+            warehouse_id: line.warehouse_id === null ? '' : String(line.warehouse_id),
           })),
         }
       : {
@@ -223,6 +240,9 @@ function BillForm({ kind, accounts, vendors, taxRates, bill }: FormProps) {
     }
     return { amount: value, tax: multiplyUnits(value, toUnits(rate.rate), places, 100n) }
   })
+  const chooseWarehouse =
+    warehouses.filter((warehouse) => warehouse.is_active).length > 1 &&
+    watched.some((line) => isStock(line.item_id))
   const subtotal = amounts.reduce((sum, line) => sum + line.amount, 0n)
   const tax = amounts.reduce((sum, line) => sum + line.tax, 0n)
 
@@ -244,6 +264,8 @@ function BillForm({ kind, accounts, vendors, taxRates, bill }: FormProps) {
           account_id: Number(line.account_id),
           tax_rate_id: line.tax_rate_id ? Number(line.tax_rate_id) : null,
           item_id: line.item_id ? Number(line.item_id) : null,
+          warehouse_id:
+            isStock(line.item_id) && line.warehouse_id ? Number(line.warehouse_id) : null,
         })),
       }
       if (!bill) {
@@ -347,6 +369,7 @@ function BillForm({ kind, accounts, vendors, taxRates, bill }: FormProps) {
               <Table.Tr>
                 {items.length > 0 && <Table.Th w={150}>Item</Table.Th>}
                 <Table.Th>Description</Table.Th>
+                {chooseWarehouse && <Table.Th w={140}>Warehouse</Table.Th>}
                 <Table.Th w={80}>Quantity</Table.Th>
                 <Table.Th w={110}>Unit price</Table.Th>
                 <Table.Th w={160}>Account</Table.Th>
@@ -371,7 +394,7 @@ function BillForm({ kind, accounts, vendors, taxRates, bill }: FormProps) {
                           // Choosing an item fills the line in; it can still be changed.
                           lines.update(index, {
                             ...form.getValues(`lines.${index}`),
-                            ...(item ? lineFromItem(item, 'purchases') : { item_id: '' }),
+                            ...(item ? lineFromItem(item, 'purchases', stockAccount) : { item_id: '' }),
                           })
                         }}
                       />
@@ -384,6 +407,21 @@ function BillForm({ kind, accounts, vendors, taxRates, bill }: FormProps) {
                       {...form.register(`lines.${index}.description`)}
                     />
                   </Table.Td>
+                  {chooseWarehouse && (
+                    <Table.Td>
+                      {isStock(watched[index]?.item_id) && (
+                        <NativeSelect
+                          aria-label={`Warehouse, line ${index + 1}`}
+                          data={warehouseOptions(
+                            warehouses,
+                            watched[index]?.warehouse_id ?? '',
+                            'Default',
+                          )}
+                          {...form.register(`lines.${index}.warehouse_id`)}
+                        />
+                      )}
+                    </Table.Td>
+                  )}
                   <Table.Td>
                     <TextInput
                       aria-label={`Quantity, line ${index + 1}`}

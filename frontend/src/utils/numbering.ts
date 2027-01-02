@@ -11,6 +11,8 @@ const DEFAULTS: NumberFormats = {
   vendor_payment: { prefix: 'VPAY', padding: 4 },
   purchase_order: { prefix: 'PO', padding: 4 },
   expense: { prefix: 'EXP', padding: 4 },
+  stock_adjustment: { prefix: 'ADJ', padding: 4 },
+  stock_transfer: { prefix: 'TRF', padding: 4 },
 }
 
 let formats: NumberFormats = DEFAULTS

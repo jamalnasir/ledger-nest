@@ -109,6 +109,8 @@ class InvoiceLineIn(BaseModel):
     tax_rate_id: int | None = None
     # The product or service the line was filled in from.
     item_id: int | None = None
+    # Where a stock item is taken from. Left out: the default warehouse.
+    warehouse_id: int | None = None
 
 
 class InvoiceIn(BaseModel):
@@ -167,6 +169,7 @@ class InvoiceLineOut(BaseModel):
     account_id: int
     tax_rate_id: int | None
     item_id: int | None = None
+    warehouse_id: int | None = None
     tax_percent: MoneyOut
     amount: MoneyOut
     tax_amount: MoneyOut

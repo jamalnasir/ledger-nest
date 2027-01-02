@@ -23,6 +23,8 @@ SEQUENCES: dict[str, tuple[str, str]] = {
     "vendor_payment": ("Payments made", "VPAY"),
     "purchase_order": ("Purchase orders", "PO"),
     "expense": ("Expenses", "EXP"),
+    "stock_adjustment": ("Stock adjustments", "ADJ"),
+    "stock_transfer": ("Stock transfers", "TRF"),
 }
 DEFAULT_PADDING = 4
 

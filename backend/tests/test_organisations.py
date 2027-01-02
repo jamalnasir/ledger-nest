@@ -86,7 +86,7 @@ def test_rename_needs_admin(client: TestClient) -> None:
         **renamed.json(),
         "role": "clerk",
         "permissions": dict.fromkeys(
-            ("ledger", "sales", "purchases", "banking", "reports"), "draft"
+            ("ledger", "sales", "purchases", "inventory", "banking", "reports"), "draft"
         ),
     }
 

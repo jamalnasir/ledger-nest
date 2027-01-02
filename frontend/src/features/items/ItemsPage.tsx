@@ -16,7 +16,7 @@ import {
 } from '@mantine/core'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { useForm } from 'react-hook-form'
+import { useForm, useWatch } from 'react-hook-form'
 import { z } from 'zod'
 
 import { apiFetch } from '../../api/client.ts'
@@ -30,6 +30,7 @@ import { formatMoney } from '../../utils/money.ts'
 import { useOrganisation } from '../auth/auth-context.ts'
 import { postableAccounts, useAccounts, useLedgerKey } from '../ledger/ledger-api.ts'
 import { percentLabel, useTaxRates } from '../sales/sales-api.ts'
+import { formatQuantity } from '../inventory/inventory-api.ts'
 import { useItems } from './items-api.ts'
 
 const price = z
@@ -50,6 +51,8 @@ const schema = z.object({
   sale_tax_rate_id: z.string(),
   purchase_tax_rate_id: z.string(),
   is_active: z.boolean(),
+  track_stock: z.boolean(),
+  reorder_level: price,
 })
 type FormValues = z.infer<typeof schema>
 
@@ -82,7 +85,8 @@ export function ItemsPage() {
           <Text c="dimmed" maw={640}>
             What you sell and buy, each with its usual price, account and tax. Choose one on
             an invoice, quotation, bill or order line and the line is filled in; you can
-            still change it there. Stock is not counted here.
+            still change it there. For a product, switch on “Track stock” to count it in
+            Inventory.
           </Text>
         </div>
         {canEdit && <Button onClick={() => setEditing('new')}>New item</Button>}
@@ -96,7 +100,7 @@ export function ItemsPage() {
         </Text>
       )}
       {items.data && items.data.length > 0 && (
-        <Table.ScrollContainer minWidth={720}>
+        <Table.ScrollContainer minWidth={800}>
           <Table verticalSpacing="sm">
             <Table.Thead>
               <Table.Tr>
@@ -106,6 +110,7 @@ export function ItemsPage() {
                 <Table.Th>Unit</Table.Th>
                 <Table.Th ta="right">Sale price</Table.Th>
                 <Table.Th ta="right">Purchase price</Table.Th>
+                <Table.Th ta="right">In stock</Table.Th>
                 <Table.Th w={80} />
               </Table.Tr>
             </Table.Thead>
@@ -127,6 +132,9 @@ export function ItemsPage() {
                   <Table.Td>{item.unit}</Table.Td>
                   <Table.Td ta="right">{money(item.sale_price)}</Table.Td>
                   <Table.Td ta="right">{money(item.purchase_price)}</Table.Td>
+                  <Table.Td ta="right">
+                    {item.quantity_on_hand === null ? '' : formatQuantity(item.quantity_on_hand)}
+                  </Table.Td>
                   <Table.Td ta="right">
                     {canEdit && (
                       <Button
@@ -191,8 +199,12 @@ function ItemForm({ item, accounts, taxRates, currency, onDone }: ItemFormProps)
       sale_tax_rate_id: id(item?.sale_tax_rate_id ?? null),
       purchase_tax_rate_id: id(item?.purchase_tax_rate_id ?? null),
       is_active: item?.is_active ?? true,
+      track_stock: item?.track_stock ?? false,
+      reorder_level: shown(item?.reorder_level ?? null),
     },
   })
+  const [kind, trackStock] = useWatch({ control: form.control, name: ['kind', 'track_stock'] })
+  const tracked = kind === 'product' && trackStock
   const save = useMutation({
     mutationFn: (values: FormValues) => {
       const body = {
@@ -208,6 +220,9 @@ function ItemForm({ item, accounts, taxRates, currency, onDone }: ItemFormProps)
         sale_tax_rate_id: numberOrNull(values.sale_tax_rate_id),
         purchase_tax_rate_id: numberOrNull(values.purchase_tax_rate_id),
         is_active: values.is_active,
+        track_stock: values.kind === 'product' && values.track_stock,
+        reorder_level:
+          values.kind === 'product' && values.track_stock ? values.reorder_level || null : null,
       }
       return item
         ? apiFetch(`/items/${item.id}`, { method: 'PUT', body })
@@ -268,6 +283,25 @@ function ItemForm({ item, accounts, taxRates, currency, onDone }: ItemFormProps)
             {...form.register('unit')}
           />
         </SimpleGrid>
+        {kind === 'product' && (
+          <SimpleGrid cols={{ base: 1, sm: 2 }}>
+            <Checkbox
+              label="Track stock"
+              description="Count what is on hand. A bill adds to stock, an invoice takes from it, and the cost of what is sold is posted."
+              mt="xs"
+              {...form.register('track_stock')}
+            />
+            {tracked && (
+              <TextInput
+                label="Reorder level"
+                description="Optional. Stock at or below this is marked as low."
+                inputMode="decimal"
+                error={errors.reorder_level?.message}
+                {...form.register('reorder_level')}
+              />
+            )}
+          </SimpleGrid>
+        )}
         <Text fw={600}>When you sell it</Text>
         <SimpleGrid cols={{ base: 1, sm: 3 }}>
           <TextInput
@@ -292,8 +326,17 @@ function ItemForm({ item, accounts, taxRates, currency, onDone }: ItemFormProps)
             {...form.register('purchase_price')}
           />
           <NativeSelect
-            label="Expense or asset account"
-            data={accountOptions(['expense', 'asset'], 'Choose on the line')}
+            label={tracked ? 'Cost of goods sold account' : 'Expense or asset account'}
+            description={
+              tracked
+                ? 'Bills put it in the inventory account. Its cost goes here when it is sold.'
+                : undefined
+            }
+            data={
+              tracked
+                ? accountOptions(['expense'], 'The one in the inventory settings')
+                : accountOptions(['expense', 'asset'], 'Choose on the line')
+            }
             {...form.register('expense_account_id')}
           />
           <NativeSelect

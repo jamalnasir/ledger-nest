@@ -1,7 +1,8 @@
 """Products and services: what the company sells and buys, with the price, account and
 tax each one usually goes with. Choosing one on a line fills the line in.
 
-An item holds no stock: quantities on hand belong to inventory, which is not built yet.
+An item holds no stock itself. For a product whose stock is tracked, the quantities on
+hand are kept by inventory, warehouse by warehouse.
 """
 
 import enum
@@ -51,3 +52,7 @@ class Item(IdMixin, CompanyScoped, TimestampMixin, Base):
     sale_tax_rate_id: Mapped[int | None] = mapped_column(BigId)
     purchase_tax_rate_id: Mapped[int | None] = mapped_column(BigId)
     is_active: Mapped[bool] = mapped_column(default=True)
+    # Products only: buying adds to stock and selling takes from it, at cost.
+    track_stock: Mapped[bool] = mapped_column(default=False)
+    # Stock at or below this is reported as low. Empty: never.
+    reorder_level: Mapped[Decimal | None] = mapped_column(Numeric(19, 4))

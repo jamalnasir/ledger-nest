@@ -9,6 +9,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.db import utcnow_seconds
+from app.inventory import postings as stock_postings
+from app.inventory import stock
 from app.items.service import check_items
 from app.ledger import journals, numbering
 from app.ledger.approvals import check_second_person
@@ -180,9 +182,13 @@ def _build_lines(
     }
 
     check_items(session, {line.item_id for line in lines})
+    stock.check_warehouses(session, (line.warehouse_id for line in lines))
+    # What is bought for stock is an asset until it is sold, whatever account was sent.
+    tracked = stock.tracked_item_ids(session, (line.item_id for line in lines))
+    inventory = stock.accounts(session).inventory if tracked else None
     built = []
     for number, line in enumerate(lines, start=1):
-        account = accounts.get(line.account_id)
+        account = inventory if line.item_id in tracked else accounts.get(line.account_id)
         if account is None:
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_CONTENT, f"Line {number} uses an unknown account"
@@ -212,6 +218,7 @@ def _build_lines(
                 account_id=account.id,
                 tax_rate_id=None if rate is None else rate.id,
                 item_id=line.item_id,
+                warehouse_id=line.warehouse_id,
                 tax_percent=taxed.percent,
                 amount=taxed.amount,
                 tax_amount=taxed.tax_amount,
@@ -315,7 +322,8 @@ def post_bill(session: Session, actor: Actor, bill: Bill) -> Bill:
     A bill credits accounts payable with its total, and debits each line's expense or
     asset account and the tax accounts. Tax on a bill is tax that can be claimed back, so
     it reduces the balance of the tax rate's account. A vendor credit is the same entry
-    the other way round.
+    the other way round. Lines that buy stock debit inventory and put the goods in the
+    warehouse at what they cost.
     """
     noun = _noun(bill)
     if bill.status is not BillStatus.DRAFT:
@@ -345,7 +353,9 @@ def post_bill(session: Session, actor: Actor, bill: Bill) -> Bill:
     bill.number = journals.next_number(session, KINDS[bill.kind][0])
     label = bill_label(bill)
 
+    stock_bought = stock_postings.prepare_purchase(session, bill)
     amounts = purchase_postings(bill.lines, rates, places)
+    stock_lines = stock_postings.post_purchase(session, bill, stock_bought, rates, label, places)
 
     # The control account (payables) takes the total on one side, the lines the other.
     control_side, line_side = ("credit", "debit")
@@ -368,6 +378,16 @@ def post_bill(session: Session, actor: Actor, bill: Bill) -> Bill:
                     **{(line_side if amount > 0 else control_side): abs(amount)},
                 )
                 for number, (account_id, description, amount) in enumerate(amounts, start=2)
+            ),
+            *(
+                JournalLine(
+                    line_no=number,
+                    account_id=posting.account_id,
+                    description=posting.description,
+                    debit=posting.debit,
+                    credit=posting.credit,
+                )
+                for number, posting in enumerate(stock_lines, start=len(amounts) + 2)
             ),
         ],
     )
@@ -416,6 +436,7 @@ def void_bill(session: Session, actor: Actor, bill: Bill, on: date) -> Bill:
             "This bill has payments or credit against it. Remove those first.",
         )
     label = bill_label(bill)
+    stock.undo_source(session, SOURCE_TYPE, bill.id, on)
     entry = journals.get_entry(session, bill.journal_entry_id, lock=True)
     journals.reverse_entry(session, actor, entry, on, f"Void of {noun} {label}", document=True)
     bill.status = BillStatus.VOID
@@ -628,6 +649,7 @@ def to_bill_out(session: Session, bill: Bill) -> BillOut:
                 account_id=line.account_id,
                 tax_rate_id=line.tax_rate_id,
                 item_id=line.item_id,
+                warehouse_id=line.warehouse_id,
                 tax_percent=line.tax_percent,
                 amount=line.amount,
                 tax_amount=line.tax_amount,

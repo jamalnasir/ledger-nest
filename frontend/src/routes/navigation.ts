@@ -61,6 +61,18 @@ export const navigation: NavigationItem[] = [
     summary: 'What you sell and buy, with prices, accounts and tax.',
   },
   {
+    path: '/inventory',
+    module: 'inventory',
+    label: 'Inventory',
+    summary: 'Stock on hand, warehouses, adjustments and transfers.',
+    children: [
+      { path: '/inventory', label: 'Stock on hand' },
+      { path: '/inventory/adjustments', label: 'Stock adjustments' },
+      { path: '/inventory/transfers', label: 'Stock transfers' },
+      { path: '/inventory/warehouses', label: 'Warehouses and settings' },
+    ],
+  },
+  {
     path: '/banking',
     module: 'banking',
     label: 'Banking',
