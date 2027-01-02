@@ -16,6 +16,7 @@ from app.ledger.common import Actor, audit
 from app.ledger.dimensions import check_tags
 from app.ledger.documents import tenant_money_places
 from app.ledger.models import Account, AccountType, JournalEntry, JournalLine
+from app.platform.limits import check_can_post_document
 from app.purchases.models import (
     Bill,
     BillAllocation,
@@ -327,6 +328,7 @@ def post_bill(session: Session, actor: Actor, bill: Bill) -> Bill:
         )
     # Locking the vendor makes two postings of the same vendor invoice wait for each other.
     vendor = get_vendor(session, bill.vendor_id, lock=True)
+    check_can_post_document(session, actor.tenant_id)
     _check_not_entered_before(session, bill, vendor)
     payable = payable_account(session)
     if any(line.account_id == payable.id for line in bill.lines):

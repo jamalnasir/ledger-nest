@@ -15,6 +15,9 @@ class User(IdMixin, TimestampMixin, Base):
     password_hash: Mapped[str] = mapped_column(String(255))
     full_name: Mapped[str] = mapped_column(String(200))
     is_active: Mapped[bool] = mapped_column(default=True)
+    # One of the people who run the service: may see every organisation's plan and
+    # usage, never its books. Set only from the server's command line.
+    is_platform_admin: Mapped[bool] = mapped_column(default=False)
     # When the person proved they receive mail at `email`, by opening a link sent there.
     email_verified_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
     # Two-factor sign-in. The secret is encrypted; it is in use once `totp_enabled_at`

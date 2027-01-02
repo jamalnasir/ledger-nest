@@ -1,5 +1,6 @@
 import {
   ActionIcon,
+  Alert,
   Anchor,
   AppShell,
   Avatar,
@@ -37,10 +38,12 @@ import {
   IconSettings,
   IconShoppingCart,
   IconSun,
+  IconGauge,
   IconHash,
   IconLanguage,
   IconPackage,
   IconLock,
+  IconServerCog,
   IconShieldLock,
   IconSparkles,
   IconUsers,
@@ -50,6 +53,7 @@ import { Link, NavLink as RouterNavLink, Outlet, useLocation } from 'react-route
 
 import { can, roleAtLeast } from '../api/types.ts'
 import { useAuth } from '../features/auth/auth-context.ts'
+import { usePlan } from '../features/settings/plan-api.ts'
 import { NewOrganisationForm } from '../features/settings/NewOrganisationForm.tsx'
 import {
   activeChild,
@@ -77,6 +81,8 @@ const ICONS: Record<string, Icon> = {
   '/settings/numbering': IconHash,
   '/settings/security': IconLock,
   '/settings/ai': IconSparkles,
+  '/settings/plan': IconGauge,
+  '/platform': IconServerCog,
   '/settings/audit-log': IconHistory,
 }
 
@@ -84,6 +90,18 @@ function initials(name: string | undefined): string {
   const words = (name ?? '').split(/\s+/).filter(Boolean)
   return (words.length > 1 ? words[0][0] + words[words.length - 1][0] : (name ?? '?').slice(0, 2))
     .toUpperCase()
+}
+
+/** Says so on every page when the plan has made the books read-only. */
+function ReadOnlyBanner() {
+  const plan = usePlan()
+  if (!plan.data?.read_only) return null
+  return (
+    <Alert color="red" variant="light" mb="md" title="Nothing can be changed at the moment">
+      The trial or subscription of this organisation has ended. Its books can still be read
+      and exported. <Link to="/settings/plan">See the plan</Link>.
+    </Alert>
+  )
 }
 
 export function AppLayout() {
@@ -261,6 +279,16 @@ export function AppLayout() {
               {navigation.filter(visible).map(link)}
               <div className="ln-nav-label">{t('Settings')}</div>
               {settingsNavigation.filter(visible).map(link)}
+              {user?.is_platform_admin && (
+                <>
+                  <div className="ln-nav-label">{t('Platform')}</div>
+                  {link({
+                    path: '/platform',
+                    label: 'Platform',
+                    summary: 'Organisations, plans and usage.',
+                  })}
+                </>
+              )}
             </>
           )}
         </AppShell.Section>
@@ -268,6 +296,7 @@ export function AppLayout() {
 
       <AppShell.Main>
         <ConfirmEmailBanner />
+        {organisation && <ReadOnlyBanner />}
         {!organisation ? (
           <Center>
             <Paper withBorder p="xl" maw={420} w="100%">

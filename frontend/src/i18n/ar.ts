@@ -37,6 +37,8 @@ export const ar: Record<string, string> = {
   Expenses: 'المصروفات',
   'Read a document': 'قراءة مستند',
   AI: 'الذكاء الاصطناعي',
+  'Plan and usage': 'الخطة والاستخدام',
+  Platform: 'المنصة',
   'Products and services': 'المنتجات والخدمات',
   Organisation: 'المؤسسة',
   Companies: 'الشركات',

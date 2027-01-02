@@ -46,6 +46,10 @@ class Settings(BaseSettings):
     # The address people open the app at; links in emails start with it.
     app_url: str = "http://localhost:8080"
 
+    # Lets a monitoring system read request counters at /api/metrics, with this value as
+    # its bearer token. Empty: the address does not exist.
+    metrics_token: SecretStr = SecretStr("")
+
     # AI features are off unless a provider is named here, and then only for the
     # companies whose admin has allowed them. They send what they read (a bill, line
     # descriptions, bank lines, account names) to that provider.

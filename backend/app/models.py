@@ -10,6 +10,7 @@ from app.banking import models as banking_models
 from app.core.db import Base
 from app.items import models as items_models
 from app.ledger import models as ledger_models
+from app.platform import models as platform_models
 from app.purchases import models as purchases_models
 from app.sales import models as sales_models
 from app.tenancy import models as tenancy_models
@@ -22,6 +23,7 @@ __all__ = [
     "banking_models",
     "items_models",
     "ledger_models",
+    "platform_models",
     "purchases_models",
     "sales_models",
     "tenancy_models",

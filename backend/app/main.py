@@ -3,10 +3,11 @@ from fastapi import APIRouter, FastAPI
 from app.ai.router import router as ai_router
 from app.auth.router import router as auth_router
 from app.banking.router import router as banking_router
-from app.core import health
+from app.core import health, observability
 from app.core.config import get_settings
 from app.items.router import router as items_router
 from app.ledger.router import router as ledger_router
+from app.platform.router import router as platform_router
 from app.purchases.expense_router import router as expenses_router
 from app.purchases.order_router import router as purchase_orders_router
 from app.purchases.router import router as purchases_router
@@ -31,6 +32,8 @@ def create_app() -> FastAPI:
 
     # Health checks keep an unversioned address, which the container health check calls.
     application.include_router(health.router, prefix="/api")
+    application.include_router(observability.router, prefix="/api")
+    application.add_middleware(observability.ObservabilityMiddleware)
 
     api = APIRouter(prefix="/api/v1")
     api.include_router(health.router)
@@ -44,6 +47,7 @@ def create_app() -> FastAPI:
     api.include_router(reports_router)
     api.include_router(tax_router)
     api.include_router(ai_router)
+    api.include_router(platform_router)
     api.include_router(items_router)
     api.include_router(quotations_router)
     api.include_router(expenses_router)

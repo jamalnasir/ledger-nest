@@ -8,6 +8,7 @@ from app.audit.service import RequestInfo, record_audit
 from app.auth.models import User
 from app.ledger.common import Actor
 from app.ledger.setup import set_up_ledger
+from app.platform.service import start_subscription
 from app.tenancy.companies import to_company_out
 from app.tenancy.context import company_context, tenant_context
 from app.tenancy.models import (
@@ -33,6 +34,7 @@ def create_organisation(
 ) -> tuple[Tenant, Membership]:
     """Creates an organisation with `owner` as its first member. Does not commit."""
     tenant = Tenant(name=name, slug=_make_slug(name), base_currency=base_currency)
+    start_subscription(session, tenant)
     session.add(tenant)
     session.flush()
     membership = Membership(tenant_id=tenant.id, user_id=owner.id, role=Role.OWNER)

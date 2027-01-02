@@ -53,6 +53,7 @@ from app.core.secrets import decrypt, encrypt
 from app.ledger import numbering
 from app.ledger.common import Actor
 from app.ledger.models import Account, AccountType
+from app.platform.limits import check_can_call_ai
 from app.purchases.models import Bill, BillStatus, Expense, ExpenseStatus, Vendor
 from app.sales.models import TaxRate
 from app.tenancy.companies import active_company
@@ -251,11 +252,13 @@ def _provider(session: Session) -> AIProvider:
             status.HTTP_409_CONFLICT,
             "No AI provider is connected. An admin can connect one under Settings, AI.",
         )
-    if not active_company(session).ai_enabled:
+    company = active_company(session)
+    if not company.ai_enabled:
         raise HTTPException(
             status.HTTP_409_CONFLICT,
             "AI features are off for this company. An admin can allow them under Settings, AI.",
         )
+    check_can_call_ai(session, company.tenant_id)
     return provider
 
 

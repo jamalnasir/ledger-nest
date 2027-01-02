@@ -87,6 +87,11 @@ export const navigation: NavigationItem[] = [
 export const settingsNavigation: NavigationItem[] = [
   { path: '/settings/organisation', label: 'Organisation', summary: 'Name and currency.' },
   {
+    path: '/settings/plan',
+    label: 'Plan and usage',
+    summary: 'What the plan allows and how much of it is used.',
+  },
+  {
     path: '/settings/companies',
     label: 'Companies',
     summary: 'The legal entities of the organisation, each with its own books.',

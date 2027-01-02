@@ -42,6 +42,8 @@ import { TaxReportPage } from '../features/reports/TaxReportPage.tsx'
 import { TrialBalancePage } from '../features/reports/TrialBalancePage.tsx'
 import { AiSettingsPage } from '../features/ai/AiSettingsPage.tsx'
 import { ReadDocumentPage } from '../features/ai/ReadDocumentPage.tsx'
+import { PlatformPage } from '../features/platform/PlatformPage.tsx'
+import { PlanPage } from '../features/settings/PlanPage.tsx'
 import { ItemsPage } from '../features/items/ItemsPage.tsx'
 import { ExpenseFormPage } from '../features/purchases/ExpenseFormPage.tsx'
 import { ExpenseListPage } from '../features/purchases/ExpenseListPage.tsx'
@@ -71,7 +73,7 @@ import { RequireAuth, RequireLevel, RequireRole, SignedOutOnly } from './guards.
 import { navigation } from './navigation.ts'
 
 // Pages that exist; the other navigation items still show a placeholder.
-const BUILT = ['/', '/ledger', '/sales', '/purchases', '/banking', '/reports', '/items']
+const BUILT = ['/', '/ledger', '/sales', '/purchases', '/banking', '/reports', '/items', '/platform']
 
 export const router = createBrowserRouter([
   // Links from emails: they work whether or not the person is signed in.
@@ -290,6 +292,8 @@ export const router = createBrowserRouter([
             })),
           { path: 'items', element: <ItemsPage /> },
           { path: 'settings/organisation', element: <OrganisationPage /> },
+          { path: 'settings/plan', element: <PlanPage /> },
+          { path: 'platform', element: <PlatformPage /> },
           { path: 'settings/companies', element: <CompaniesPage /> },
           { path: 'settings/numbering', element: <NumberingPage /> },
           { path: 'settings/security', element: <SecurityPage /> },

@@ -61,7 +61,17 @@ class Tenant(IdMixin, TimestampMixin, Base):
     name: Mapped[str] = mapped_column(String(200))
     slug: Mapped[str] = mapped_column(String(63), unique=True)
     base_currency: Mapped[str] = mapped_column(String(3), default="USD")
+    # False: suspended by whoever runs the service. Nobody can enter it.
     is_active: Mapped[bool] = mapped_column(default=True)
+    # The plan it is on. Empty: the default plan.
+    plan_id: Mapped[int | None] = mapped_column(BigId, ForeignKey("plans.id"))
+    # active, trialing, past_due or cancelled. Nothing is charged from here: whoever
+    # runs the service sets this.
+    subscription_status: Mapped[str] = mapped_column(String(20), default="active")
+    # While trialing: when the trial runs out and the organisation becomes read-only.
+    trial_ends_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+    # Features switched on or off for this organisation alone, over its plan.
+    feature_overrides: Mapped[dict[str, Any] | None] = mapped_column(JSON)
 
 
 class Membership(IdMixin, TimestampMixin, Base):

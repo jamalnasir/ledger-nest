@@ -13,6 +13,9 @@ from app.auth.models import User
 from app.core.config import get_settings
 from app.core.db import SessionDep
 from app.ledger.models import JournalEntry
+from app.platform import limits
+from app.platform.schemas import SubscriptionOut
+from app.platform.service import subscription_out
 from app.tenancy import companies, invitations
 from app.tenancy.context import company_context
 from app.tenancy.deps import AdminAccess, TenantAccess, TenantAccessDep, allowed_company_ids
@@ -98,6 +101,12 @@ def update_current(
     return to_organisation_out(access.session, tenant, access.membership)
 
 
+@router.get("/current/plan", response_model=SubscriptionOut)
+def get_plan(access: TenantAccessDep) -> SubscriptionOut:
+    """The organisation's plan, what it allows and how much of it is used."""
+    return subscription_out(access.session, access.tenant)
+
+
 # --- Companies -----------------------------------------------------------------------
 
 
@@ -110,6 +119,7 @@ def list_companies(access: TenantAccessDep) -> list[CompanyOut]:
 @router.post("/current/companies", response_model=CompanyOut, status_code=status.HTTP_201_CREATED)
 def add_company(body: CompanyIn, access: AdminAccess, info: RequestInfoDep) -> CompanyOut:
     """Adds a company with its own books: a chart of accounts and a first financial year."""
+    limits.check_can_add_company(access.session, access.tenant)
     company = create_company(
         access.session, access.tenant, body, access.user.id, info, audited=True
     )
@@ -212,6 +222,7 @@ def add_member(body: MemberAddIn, access: AdminAccess, info: RequestInfoDep) -> 
     session = access.session
     if body.role is Role.OWNER and access.role is not Role.OWNER:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Only an owner can manage owners")
+    limits.check_can_add_member(session, access.tenant)
 
     user = session.scalar(select(User).where(User.email == body.email.lower(), User.is_active))
     if user is None:
@@ -354,6 +365,7 @@ def list_roles(access: AdminAccess) -> list[RoleOut]:
 
 @router.post("/current/roles", response_model=RoleOut, status_code=status.HTTP_201_CREATED)
 def create_role(body: RoleIn, access: AdminAccess, info: RequestInfoDep) -> RoleOut:
+    limits.check_feature(access.session, access.tenant, "custom_roles")
     _check_role_name(access, body.name)
     role = CustomRole(
         tenant_id=access.tenant.id,
@@ -462,6 +474,7 @@ def invite(body: InvitationIn, access: AdminAccess, info: RequestInfoDep) -> Inv
     """
     if body.role is Role.OWNER and access.role is not Role.OWNER:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Only an owner can manage owners")
+    limits.check_can_add_member(access.session, access.tenant)
     invitation, raw_token = invitations.create(
         access.session, access.tenant, access.user, body.email, body.role, info
     )

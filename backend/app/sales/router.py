@@ -10,6 +10,7 @@ from app.core import mail
 from app.core.config import get_settings as app_settings
 from app.core.db import utcnow
 from app.ledger.common import Actor
+from app.platform.limits import check_feature
 from app.sales import customers, invoices, payments, reports, settings
 from app.sales.models import InvoiceKind, InvoiceStatus
 from app.sales.schemas import (
@@ -270,6 +271,7 @@ def get_invoice_pdf(invoice_id: int, access: TenantAccessDep, info: RequestInfoD
 @router.get("/invoices/{invoice_id}/ubl", response_class=Response)
 def get_invoice_ubl(invoice_id: int, access: TenantAccessDep) -> Response:
     """The posted invoice or credit note as an electronic invoice: UBL 2.1 XML."""
+    check_feature(access.session, access.tenant, "e_invoicing")
     invoice = invoices.get_invoice(access.session, invoice_id)
     filename, content = invoices.render_ubl(access.session, invoice)
     return Response(

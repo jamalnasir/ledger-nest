@@ -14,6 +14,7 @@ from app.ledger.common import Actor, audit
 from app.ledger.dimensions import check_tags
 from app.ledger.documents import tenant_money_places
 from app.ledger.models import Account, AccountType, JournalEntry, JournalLine
+from app.platform.limits import check_can_post_document
 from app.purchases.expense_schemas import (
     ExpenseIn,
     ExpenseLineOut,
@@ -101,6 +102,7 @@ def record_expense(
     """Records an expense and posts it: the lines and the tax that can be claimed on one
     side, the account it was paid from on the other.
     """
+    check_can_post_document(session, actor.tenant_id)
     source, _ = _accounts(session, body)
     vendor = None
     if body.vendor_id is not None:

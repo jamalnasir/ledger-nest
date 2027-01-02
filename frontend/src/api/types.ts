@@ -44,6 +44,8 @@ export interface User {
   /** Whether the person has opened a link sent to this address. */
   email_verified: boolean
   two_factor_enabled: boolean
+  /** One of the people who run the service. */
+  is_platform_admin: boolean
 }
 
 /** A company of an organisation: one legal entity with its own set of books. */

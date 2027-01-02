@@ -107,6 +107,8 @@ jobs:
       - run: docker compose up -d --build
       - name: Wait for the app
         run: timeout 180 sh -c 'until curl -fsS http://localhost:8080/api/health > /dev/null; do sleep 2; done'
+      - name: Make the demo owner a platform admin
+        run: docker compose exec -T api python -m app.platform.cli grant owner@demo.example.com
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -127,6 +129,24 @@ jobs:
           name: playwright-report
           path: frontend/playwright-report
           retention-days: 7
+
+  # Known vulnerabilities in what the application depends on.
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - name: Python dependencies
+        working-directory: backend
+        run: |
+          uv export --no-dev --format requirements-txt > requirements.txt
+          uvx pip-audit -r requirements.txt --disable-pip
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: JavaScript dependencies
+        working-directory: frontend
+        run: npm audit --omit=dev --audit-level=high
 
   secrets:
     runs-on: ubuntu-latest

@@ -96,6 +96,7 @@ class UserOut(BaseModel):
     full_name: str
     email_verified: bool
     two_factor_enabled: bool = False
+    is_platform_admin: bool = False
 
 
 class EmailIn(BaseModel):

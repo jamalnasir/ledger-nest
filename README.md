@@ -82,6 +82,17 @@ and run with Docker Compose.
   - warns when a document looks like one already in the books
   - suggests accounts for expense lines, and what a bank statement line is
   - an admin sees what was asked, by whom, of which model
+- Running it as a service for many organisations:
+  - plans with limits (companies, members, documents and AI requests a month), features
+    that a plan switches on, and trials; an organisation whose trial has ended can read
+    and export its books but not change them
+  - a platform area for the people who run the service: every organisation's plan and
+    usage (never its books), suspending, and plans. Platform admins are named only from
+    the server's command line
+  - an installation for one business starts on a plan with no limits and needs none of this
+- Operations: backup, restore and restore-check scripts; liveness and readiness checks; a
+  request log and Prometheus-style metrics that hold no typed data; a content security
+  policy and other security headers
 - Banking:
   - bank accounts linked to ledger accounts
   - statement import from CSV, with lines imported before skipped
@@ -144,12 +155,14 @@ stack sends email to Mailpit, at <http://localhost:8025>.
 | `backend/app/purchases` | Vendors, purchase orders, bills, expenses, payments made, aged payables |
 | `backend/app/banking` | Bank accounts, statement import, matching, reconciliation |
 | `backend/app/reports` | Cash flow statement and the dashboard |
+| `backend/app/platform` | Plans, limits, and the area for the people who run the service |
 | `backend/app/ai` | AI providers, the features that use them, and the record of every call |
 | `backend/app/items` | Products and services, and the report of what was sold and bought |
 | `backend/app/tax` | Tax calculation, country presets, tax report, electronic invoices |
 | `backend/alembic` | Database migrations |
 | `frontend/src` | React app: `api`, `components`, `features`, `i18n`, `routes`, `utils` |
 | `frontend/e2e` | Browser tests (Playwright) |
+| `scripts` | Backup, restore and restore-check |
 | `docs` | Logo files |
 | `compose.yaml`, `compose.dev.yaml` | Production-like stack and development overrides |
 
@@ -167,6 +180,43 @@ All organisations share one database. Isolation has three layers:
 Companies inside an organisation are kept apart the same way: every table that holds books
 carries a `company_id`, and queries are filtered to the company being worked in. A request
 names it with the `X-Company-Id` header; without one, the member's first company is used.
+
+## Running it for others
+
+Plans are data, and nothing is charged from here: whoever runs the service decides who is
+on which plan. To open the platform area for someone who already has an account:
+
+```
+docker compose exec api python -m app.platform.cli grant someone@example.com
+```
+
+They then see **Platform** in the menu: organisations with their plan and usage, and the
+plans. There is no payment provider yet, so moving an organisation to a paid plan is done
+there by hand.
+
+## Backups
+
+```
+scripts/backup.sh                                   # writes backups/ledgernest-<time>.sql.gz
+scripts/verify-backup.sh backups/<file> --compare   # restores it into a scratch database
+scripts/restore.sh backups/<file> --replace-all-data
+```
+
+`verify-backup.sh` only reads the live database. `restore.sh` replaces it, after taking a
+backup of what is there. Copy backups off the machine, and keep `SECRET_KEY` from `.env`
+somewhere safe as well: the backup does not hold it, and without it two-factor secrets and
+stored API keys cannot be read.
+
+## Monitoring
+
+- `/api/health` answers while the process is up; `/api/health/ready` also checks the
+  database and Redis.
+- Every request gets an `X-Request-ID` and one JSON line in the API log with its method,
+  route, status and time. Nothing that was typed is logged.
+- With `METRICS_TOKEN` set, `/api/metrics` gives request counts and timings in the format
+  Prometheus reads, to a caller that sends the token as a bearer token.
+
+See [SECURITY.md](SECURITY.md) for what to set up when running it for real.
 
 ## AI features
 
@@ -219,6 +269,8 @@ Done:
 9. Everyday transactions: products and services, quotations, expenses
 10. First AI features: reading bills and receipts, account and bank match suggestions,
     duplicate warnings, with a choice of provider
+11. Running it as a service: plans, limits and trials, a platform admin area, backups
+    with a restore check, monitoring, security hardening
 
 Not built yet:
 
@@ -233,6 +285,7 @@ Not built yet:
   through a network such as Peppol; national rules on top of EN 16931
 - Withholding tax, and tax worked out on cash received rather than on invoices
 - Payroll, consolidation across companies
+- Taking payment for plans, and a way for an organisation to change its own plan
 - Arabic for every screen and for PDFs
 - Opening balances for each customer and vendor
 

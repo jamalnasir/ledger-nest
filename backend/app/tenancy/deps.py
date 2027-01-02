@@ -3,13 +3,14 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Annotated
 
-from fastapi import Depends, Header, HTTPException, status
+from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth.deps import CurrentUser
 from app.auth.models import User
 from app.core.db import SessionDep
+from app.platform.limits import entitlements
 from app.tenancy.context import bind_tenant
 from app.tenancy.models import (
     MODULES,
@@ -67,6 +68,7 @@ def allowed_company_ids(session: Session, membership_id: int) -> set[int]:
 
 
 def get_tenant_access(
+    request: Request,
     session: SessionDep,
     user: CurrentUser,
     organisation_id: Annotated[int, Header(alias="X-Organisation-Id")],
@@ -91,6 +93,13 @@ def get_tenant_access(
         )
 
     tenant, membership = row
+    if request.method not in ("GET", "HEAD", "OPTIONS") and entitlements(session, tenant).read_only:
+        # The books stay readable, so nothing is lost; they cannot be added to.
+        raise HTTPException(
+            status.HTTP_402_PAYMENT_REQUIRED,
+            "This organisation's trial or subscription has ended, so nothing can be changed. "
+            "Its books can still be read and exported.",
+        )
     bind_tenant(session, tenant.id)
     wanted = select(Company).where(Company.is_active).order_by(Company.id).limit(1)
     if header_company_id is not None:

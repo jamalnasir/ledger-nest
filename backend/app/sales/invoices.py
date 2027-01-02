@@ -18,6 +18,7 @@ from app.ledger.common import Actor, audit
 from app.ledger.dimensions import check_tags
 from app.ledger.documents import tenant_money_places
 from app.ledger.models import Account, AccountType, JournalEntry, JournalLine
+from app.platform.limits import check_can_post_document
 from app.sales.customers import get_customer
 from app.sales.models import (
     CreditAllocation,
@@ -313,6 +314,7 @@ def post_invoice(session: Session, actor: Actor, invoice: Invoice) -> Invoice:
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             f"With a total of zero, this {noun} cannot be posted",
         )
+    check_can_post_document(session, actor.tenant_id)
     customer = get_customer(session, invoice.customer_id)
     receivable = receivable_account(session)
     rate_ids = {line.tax_rate_id for line in invoice.lines if line.tax_rate_id is not None}
